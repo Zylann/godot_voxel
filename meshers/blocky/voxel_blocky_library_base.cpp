@@ -45,6 +45,17 @@ void VoxelBlockyLibraryBase::set_rounding_taper_distance(float distance) {
 	emit_changed();
 }
 
+void VoxelBlockyLibraryBase::set_rounding_lod_edge_length(float edge_length) {
+	ERR_FAIL_COND(!std::isfinite(edge_length));
+	edge_length = math::max(edge_length, 0.f);
+	if (_rounding_lod_edge_length == edge_length) {
+		return;
+	}
+	_rounding_lod_edge_length = edge_length;
+	_needs_baking = true;
+	emit_changed();
+}
+
 void VoxelBlockyLibraryBase::set_rounding_taper_profile(RoundingTaperProfile profile) {
 	ERR_FAIL_COND(profile < ROUNDING_TAPER_LINEAR || profile > ROUNDING_TAPER_SMOOTHSTEP);
 	if (_rounding_taper_profile == profile) {
@@ -59,6 +70,7 @@ void VoxelBlockyLibraryBase::bake_rounding_settings() {
 	_baked_data.rounding_amount = _rounding_amount;
 	_baked_data.rounding_taper_distance = _rounding_taper_distance;
 	_baked_data.rounding_taper_profile = _rounding_taper_profile;
+	_baked_data.rounding_lod_edge_length = _rounding_lod_edge_length;
 }
 
 void VoxelBlockyLibraryBase::bake_rounding_geometry() {
@@ -139,6 +151,12 @@ void VoxelBlockyLibraryBase::_bind_methods() {
 			D_METHOD("set_rounding_taper_profile", "value"), &VoxelBlockyLibraryBase::set_rounding_taper_profile
 	);
 	ClassDB::bind_method(D_METHOD("get_rounding_taper_profile"), &VoxelBlockyLibraryBase::get_rounding_taper_profile);
+	ClassDB::bind_method(
+			D_METHOD("set_rounding_lod_edge_length", "value"), &VoxelBlockyLibraryBase::set_rounding_lod_edge_length
+	);
+	ClassDB::bind_method(
+			D_METHOD("get_rounding_lod_edge_length"), &VoxelBlockyLibraryBase::get_rounding_lod_edge_length
+	);
 	ADD_GROUP("Rounding", "rounding_");
 	ADD_PROPERTY(
 			PropertyInfo(Variant::FLOAT, "rounding_amount", PROPERTY_HINT_RANGE, "0,0.25,0.001"),
@@ -156,6 +174,11 @@ void VoxelBlockyLibraryBase::_bind_methods() {
 			),
 			"set_rounding_taper_profile",
 			"get_rounding_taper_profile"
+	);
+	ADD_PROPERTY(
+			PropertyInfo(Variant::FLOAT, "rounding_lod_edge_length", PROPERTY_HINT_RANGE, "0,1,0.0001,or_greater"),
+			"set_rounding_lod_edge_length",
+			"get_rounding_lod_edge_length"
 	);
 	ADD_GROUP("", "");
 	BIND_ENUM_CONSTANT(ROUNDING_TAPER_LINEAR);

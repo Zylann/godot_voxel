@@ -61,6 +61,7 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	using namespace zylann::tests;
 
 	VOXEL_TEST(test_blocky_rounding);
+	VOXEL_TEST(test_blocky_rounding_lod);
 	VOXEL_TEST(test_blocky_rounding_table);
 	VOXEL_TEST(test_blocky_rounding_mapping);
 	VOXEL_TEST(test_wrap);

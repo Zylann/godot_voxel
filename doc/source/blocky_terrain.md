@@ -119,7 +119,17 @@ its corner and taper transitions. Baked shape geometry is shared across enabled
 models in the same library; UV and tangent mappings are shared when their source
 face data matches. Each terrain chunk still has its own output mesh.
 
-Rounding adds triangles to the terrain mesh. Mesh-based collisions follow the rounded
+Rounding adds triangles to the terrain mesh. To keep that cost near the camera, each
+chunk mesh also carries a level of detail in which rounded cubes use their original
+faces, and Godot's automatic mesh LOD draws distant chunks with it. The library's
+**Lod Edge Length** in its **Rounding** group
+([rounding_lod_edge_length](api/VoxelBlockyLibraryBase.md#i_rounding_lod_edge_length))
+sets how far away that happens. The switch is per chunk and follows the viewport's
+`mesh_lod_threshold`, its height and the camera's field of view like any other mesh LOD;
+the default of 0.043 switches at about 30 units in a 1080 pixel high viewport with a
+75 degree field of view. Set it to 0 to keep rounding at any distance.
+
+Mesh-based collisions follow the rounded
 geometry, while `VoxelBoxMover` continues to use the model's box collision shapes.
 If a library is shared by multiple terrains, make its resources unique before changing
 settings that should apply to only one of them.

@@ -18,6 +18,7 @@ Type                                                                      | Name
 [float](https://docs.godotengine.org/en/stable/classes/class_float.html)  | [rounding_amount](#i_rounding_amount)                  | 0.1
 [float](https://docs.godotengine.org/en/stable/classes/class_float.html)  | [rounding_taper_distance](#i_rounding_taper_distance)  | 0.4
 [RoundingTaperProfile](VoxelBlockyLibraryBase.md#enumerations)            | [rounding_taper_profile](#i_rounding_taper_profile)    | ROUNDING_TAPER_LINEAR (0)
+[float](https://docs.godotengine.org/en/stable/classes/class_float.html)  | [rounding_lod_edge_length](#i_rounding_lod_edge_length) | 0.043
 [bool](https://docs.godotengine.org/en/stable/classes/class_bool.html)    | [bake_tangents](#i_bake_tangents)                      | true
 <p></p>
 
@@ -58,6 +59,14 @@ Distance in voxel units used by each transition from a square contact toward the
 ### [RoundingTaperProfile](VoxelBlockyLibraryBase.md#enumerations)<span id="i_rounding_taper_profile"></span> **rounding_taper_profile** = ROUNDING_TAPER_LINEAR (0)
 
 Shape of the edge transition over [rounding_taper_distance](VoxelBlockyLibraryBase.md#i_rounding_taper_distance), independent of [rounding_amount](VoxelBlockyLibraryBase.md#i_rounding_amount). Bake the library and remesh affected terrain after changing this at runtime.
+
+### [float](https://docs.godotengine.org/en/stable/classes/class_float.html)<span id="i_rounding_lod_edge_length"></span> **rounding_lod_edge_length** = 0.043
+
+When above zero, each mesh surface containing rounded cubes also carries one lower level of detail in which those cubes are drawn with their original, non-rounded faces. Other geometry is the same in both levels. Godot's automatic mesh LOD then draws distant chunks without rounding, which removes most of the triangles added by rounding. Set it to zero to disable this and keep rounding at any distance.
+
+This value is the edge length Godot associates with that level: the renderer switches a chunk to it when this length covers fewer pixels on screen than [Viewport.mesh_lod_threshold](https://docs.godotengine.org/en/stable/classes/class_viewport.html#class-viewport-property-mesh-lod-threshold) (1 pixel by default). With a perspective camera the switch distance from a chunk's bounding box is `rounding_lod_edge_length * viewport_height / (2 * tan(fov / 2) * mesh_lod_threshold)`. For example, with a 1080 pixel high viewport and a 75 degree vertical field of view, the default of 0.043 switches at about 30 units, and 0.085 at about 60.
+
+The level shares the vertex arrays of the full mesh: the original corner vertices of affected cubes are appended to them, and only an index array is added. Collision meshes are not affected. It applies to meshes at full resolution, as built by [VoxelTerrain](VoxelTerrain.md) and [VoxelMesher.build_mesh](VoxelMesher.md#i_build_mesh). Bake the library and remesh affected terrain after changing this at runtime.
 
 ### [bool](https://docs.godotengine.org/en/stable/classes/class_bool.html)<span id="i_bake_tangents"></span> **bake_tangents** = true
 

@@ -186,6 +186,9 @@ struct BakedLibrary {
 	round_geometry::GeometryTable rounding_geometry;
 	StdVector<StdVector<RoundedVertexMapping>> rounding_vertex_mappings;
 	float rounding_amount = 0.1f;
+	// When above zero, surfaces containing rounded cubes get one lower level of detail drawing those cubes
+	// with their original faces. This is the edge length given to the renderer for that level.
+	float rounding_lod_edge_length = 0.043f;
 	float rounding_taper_distance = 0.4f;
 	// Matches VoxelBlockyLibraryBase::RoundingTaperProfile.
 	uint8_t rounding_taper_profile = 0;

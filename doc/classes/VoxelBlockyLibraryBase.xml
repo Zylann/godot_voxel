@@ -33,6 +33,11 @@
 		<member name="rounding_taper_profile" type="int" setter="set_rounding_taper_profile" getter="get_rounding_taper_profile" enum="VoxelBlockyLibraryBase.RoundingTaperProfile" default="0">
 			Shape of the edge transition over [member rounding_taper_distance], independent of [member rounding_amount]. Bake the library and remesh affected terrain after changing this at runtime.
 		</member>
+		<member name="rounding_lod_edge_length" type="float" setter="set_rounding_lod_edge_length" getter="get_rounding_lod_edge_length" default="0.043">
+			When above zero, each mesh surface containing rounded cubes also carries one lower level of detail in which those cubes are drawn with their original, non-rounded faces. Other geometry is the same in both levels. Godot's automatic mesh LOD then draws distant chunks without rounding, which removes most of the triangles added by rounding. Set it to zero to disable this and keep rounding at any distance.
+			This value is the edge length Godot associates with that level: the renderer switches a chunk to it when this length covers fewer pixels on screen than [member Viewport.mesh_lod_threshold] (1 pixel by default). With a perspective camera the switch distance from a chunk's bounding box is [code]rounding_lod_edge_length * viewport_height / (2 * tan(fov / 2) * mesh_lod_threshold)[/code]. For example, with a 1080 pixel high viewport and a 75 degree vertical field of view, the default of 0.043 switches at about 30 units, and 0.085 at about 60.
+			The level shares the vertex arrays of the full mesh: the original corner vertices of affected cubes are appended to them, and only an index array is added. Collision meshes are not affected. It applies to meshes at full resolution, as built by [VoxelTerrain] and [method VoxelMesher.build_mesh]. Bake the library and remesh affected terrain after changing this at runtime.
+		</member>
 		<member name="bake_tangents" type="bool" setter="set_bake_tangents" getter="get_bake_tangents" default="true">
 			Enable this option if you need normal mapping on your voxels. If you don't need it, disabling can reduce memory usage and give a small speed boost.
 		</member>

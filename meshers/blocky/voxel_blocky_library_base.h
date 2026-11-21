@@ -38,6 +38,10 @@ public:
 	float get_rounding_taper_distance() const {
 		return _rounding_taper_distance;
 	}
+	void set_rounding_lod_edge_length(float edge_length);
+	float get_rounding_lod_edge_length() const {
+		return _rounding_lod_edge_length;
+	}
 	void set_rounding_taper_profile(RoundingTaperProfile profile);
 	RoundingTaperProfile get_rounding_taper_profile() const {
 		return _rounding_taper_profile;
@@ -87,6 +91,8 @@ protected:
 	void bake_rounding_geometry();
 	float _rounding_amount = 0.1f;
 	float _rounding_taper_distance = 0.4f;
+	// About 30 units away in a 1080 pixel high viewport with a 75 degree vertical field of view.
+	float _rounding_lod_edge_length = 0.043f;
 	RoundingTaperProfile _rounding_taper_profile = ROUNDING_TAPER_LINEAR;
 
 	int _legacy_atlas_size = 16;

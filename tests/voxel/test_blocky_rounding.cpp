@@ -6,6 +6,8 @@
 #include "../../meshers/blocky/voxel_mesher_blocky.h"
 #include "../../storage/voxel_buffer.h"
 #include "../../util/containers/std_vector.h"
+#include "../../util/godot/classes/array_mesh.h"
+#include "../../util/godot/classes/rendering_server.h"
 #include "../../util/godot/classes/time.h"
 #include "../../util/io/log.h"
 #include "../../util/string/format.h"
@@ -80,6 +82,9 @@ void test_blocky_rounding() {
 	mesher->build(plain, input);
 	ZN_TEST_ASSERT(triangle_keys(plain, Vector3()).size() == 20);
 	cube->set_rounding_enabled(true);
+	// Compare the rounded mesh with its collision triangles one to one, without the vertices of the lower
+	// level of detail, which has its own test.
+	library->set_rounding_lod_edge_length(0.f);
 	library->bake();
 	VoxelMesher::Output rounded;
 	mesher->build(rounded, input);
@@ -172,6 +177,93 @@ bool wait_for_reads(const std::atomic<unsigned int> &counter, unsigned int minim
 	return true;
 }
 } // namespace
+
+// With a LOD edge length, a surface containing rounded cubes carries one lower level of detail drawing them
+// with their original faces. With a length of zero the mesh is the rounded one alone.
+void test_blocky_rounding_lod() {
+	Ref<VoxelBlockyLibrary> library;
+	library.instantiate();
+	Ref<VoxelBlockyModelEmpty> air;
+	air.instantiate();
+	library->add_model(air);
+	Ref<VoxelBlockyModelCube> cube;
+	cube.instantiate();
+	cube->set_mesh_collision_enabled(0, true);
+	library->add_model(cube);
+	Ref<VoxelBlockyModelCube> square;
+	square.instantiate();
+	square->set_mesh_collision_enabled(0, true);
+	library->add_model(square);
+	Ref<VoxelMesherBlocky> mesher;
+	mesher.instantiate();
+	mesher->set_library(library);
+	VoxelBuffer voxels(VoxelBuffer::ALLOCATOR_DEFAULT);
+	voxels.create(4, 3, 3);
+	voxels.set_voxel(1, Vector3i(1, 1, 1), VoxelBuffer::CHANNEL_TYPE);
+	voxels.set_voxel(2, Vector3i(2, 1, 1), VoxelBuffer::CHANNEL_TYPE);
+	VoxelMesher::Input input{ voxels, nullptr, Vector3i(), 0, true };
+
+	// On by default.
+	ZN_TEST_ASSERT(library->get_rounding_lod_edge_length() > 0.f);
+	library->set_rounding_lod_edge_length(0.25f);
+	library->bake();
+	VoxelMesher::Output plain;
+	mesher->build(plain, input);
+	// No rounded cube, no lower level.
+	ZN_TEST_ASSERT(plain.surfaces.size() == 1 && plain.surfaces[0].lods.is_empty());
+	const size_t plain_triangles = triangle_keys(plain, Vector3()).size();
+
+	cube->set_rounding_enabled(true);
+	library->set_rounding_lod_edge_length(0.f);
+	library->bake();
+	VoxelMesher::Output off;
+	mesher->build(off, input);
+	ZN_TEST_ASSERT(off.surfaces.size() == 1 && off.surfaces[0].lods.is_empty());
+	const PackedVector3Array off_vertices = off.surfaces[0].arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array off_indices = off.surfaces[0].arrays[Mesh::ARRAY_INDEX];
+
+	library->set_rounding_lod_edge_length(0.25f);
+	library->bake();
+	VoxelMesher::Output on;
+	mesher->build(on, input);
+	ZN_TEST_ASSERT(on.surfaces.size() == 1);
+	const PackedVector3Array vertices = on.surfaces[0].arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array indices = on.surfaces[0].arrays[Mesh::ARRAY_INDEX];
+	// The full level draws the same triangles as before (the lower level's vertices are stored among them,
+	// so only indices move), and collision triangles are unchanged.
+	ZN_TEST_ASSERT(indices.size() == off_indices.size());
+	ZN_TEST_ASSERT(triangle_keys(on, Vector3()) == triangle_keys(off, Vector3()));
+	ZN_TEST_ASSERT(vertices.size() > off_vertices.size());
+	ZN_TEST_ASSERT(on.collision_surface.positions.size() == off.collision_surface.positions.size());
+	ZN_TEST_ASSERT(on.collision_surface.indices.size() == off.collision_surface.indices.size());
+	const PackedVector2Array uvs = on.surfaces[0].arrays[Mesh::ARRAY_TEX_UV];
+	const PackedVector3Array normals = on.surfaces[0].arrays[Mesh::ARRAY_NORMAL];
+	const PackedColorArray colors = on.surfaces[0].arrays[Mesh::ARRAY_COLOR];
+	ZN_TEST_ASSERT(uvs.size() == vertices.size());
+	ZN_TEST_ASSERT(normals.size() == vertices.size());
+	ZN_TEST_ASSERT(colors.size() == vertices.size());
+
+	const Dictionary lods = on.surfaces[0].lods;
+	ZN_TEST_ASSERT(lods.size() == 1);
+	const Array edges = lods.keys();
+	ZN_TEST_ASSERT(Math::is_equal_approx(float(double(edges[0])), 0.25f));
+	const PackedInt32Array flat = lods[edges[0]];
+	ZN_TEST_ASSERT(flat.size() > 0 && flat.size() % 3 == 0 && flat.size() < indices.size());
+	// It is exactly the two original cubes: as many triangles as with rounding disabled, on voxel corners.
+	ZN_TEST_ASSERT(size_t(flat.size() / 3) == plain_triangles);
+	for (int i = 0; i < flat.size(); ++i) {
+		ZN_TEST_ASSERT(flat[i] >= 0 && flat[i] < vertices.size());
+		const Vector3 p = vertices[flat[i]];
+		ZN_TEST_ASSERT(Math::is_equal_approx(p.x, Math::round(p.x)) && Math::is_equal_approx(p.y, Math::round(p.y)) &&
+				Math::is_equal_approx(p.z, Math::round(p.z)));
+	}
+
+	// Meshes built through the script API carry the level too.
+	Ref<Mesh> mesh = mesher->build_mesh(voxels, TypedArray<Material>(), Dictionary());
+	ZN_TEST_ASSERT(mesh.is_valid() && mesh->get_surface_count() == 1);
+	const auto surface_data = RenderingServer::get_singleton()->mesh_get_surface(mesh->get_rid(), 0);
+	ZN_TEST_ASSERT(surface_data.lods.size() == 1);
+}
 
 void test_blocky_rounding_table() {
 	Ref<VoxelBlockyLibrary> library;
