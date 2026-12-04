@@ -919,9 +919,28 @@ void unview_mesh_box(
 					mesh_block.cancellation_token.cancel();
 				}
 
-				if (mesh_block.update_list_index != -1) {
-					unordered_remove(lod.mesh_blocks_pending_update, mesh_block.update_list_index);
-					mesh_block.update_list_index = -1;
+				if (mesh_block.update_list_index >= 0) {
+					const unsigned int mv_index = mesh_block.update_list_index;
+#ifdef DEBUG_ENABLED
+					if (mv_index >= lod.mesh_blocks_pending_update.size() ||
+						lod.mesh_blocks_pending_update[mv_index].position != bpos) {
+						ZN_PRINT_ERROR("Mesh block update_list_index does not match the pending update list");
+					} else
+#endif
+					{
+						unordered_remove(lod.mesh_blocks_pending_update, mv_index);
+						mesh_block.update_list_index = -1;
+						if (mv_index < lod.mesh_blocks_pending_update.size()) {
+							// The last element was moved into this slot, update its index
+							const Vector3i mv_pos = lod.mesh_blocks_pending_update[mv_index].position;
+							auto mv_it = lod.mesh_map_state.map.find(mv_pos);
+							if (mv_it != lod.mesh_map_state.map.end()) {
+								mv_it->second.update_list_index = mv_index;
+							} else {
+								ZN_PRINT_ERROR("Mesh block looked up from pending list wasn't found");
+							}
+						}
+					}
 				}
 
 				// TODO What if a viewer causes unload, then another one updates afterward and would have kept the mesh
