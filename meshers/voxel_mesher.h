@@ -51,6 +51,10 @@ public:
 		struct Surface {
 			Array arrays;
 			uint16_t material_index = 0;
+			// Optional lower levels of detail: edge length (float) to an index array (PackedInt32Array) using
+			// the same vertices, in the form taken by `ArrayMesh::add_surface_from_arrays`. Empty when the
+			// mesher provides none.
+			Dictionary lods;
 		};
 		StdVector<Surface> surfaces;
 		FixedArray<StdVector<Surface>, Cube::SIDE_COUNT> transition_surfaces;
