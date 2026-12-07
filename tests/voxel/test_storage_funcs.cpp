@@ -1,10 +1,36 @@
 #include "test_storage_funcs.h"
+#include "../../constants/voxel_constants.h"
 #include "../../storage/funcs.h"
 #include "../../storage/mixel4.h"
 #include "../../util/containers/std_vector.h"
 #include "../../util/testing/test_macros.h"
 
 namespace zylann::voxel::tests {
+
+void test_sdf_16bit_encoding_roundtrip() {
+	// Editing code decodes 16-bit SDF voxels, combines them with a shape and encodes them again, including voxels the
+	// shape does not change. Every stored value must therefore survive a decode/encode round trip unchanged.
+	for (int i = -32767; i <= 32767; ++i) {
+		const int16_t v = static_cast<int16_t>(i);
+		const float sdf = s16_to_snorm(v) * constants::QUANTIZED_SDF_16_BITS_SCALE_INV;
+		const int16_t v2 = snorm_to_s16(sdf * constants::QUANTIZED_SDF_16_BITS_SCALE);
+		ZN_TEST_ASSERT(v2 == v);
+	}
+	// -32768 has no value of its own: it decodes like -32767.
+	ZN_TEST_ASSERT(snorm_to_s16(s16_to_snorm(-32768)) == -32767);
+	// Values between two representable steps go to the nearest one.
+	ZN_TEST_ASSERT(snorm_to_s16(0.4f / 32767.f) == 0);
+	ZN_TEST_ASSERT(snorm_to_s16(0.6f / 32767.f) == 1);
+	ZN_TEST_ASSERT(snorm_to_s16(-0.4f / 32767.f) == 0);
+	ZN_TEST_ASSERT(snorm_to_s16(-0.6f / 32767.f) == -1);
+	ZN_TEST_ASSERT(snorm_to_s16(1000.4f / 32767.f) == 1000);
+	ZN_TEST_ASSERT(snorm_to_s16(1000.6f / 32767.f) == 1001);
+	// Saturation.
+	ZN_TEST_ASSERT(snorm_to_s16(1.f) == 32767);
+	ZN_TEST_ASSERT(snorm_to_s16(-1.f) == -32767);
+	ZN_TEST_ASSERT(snorm_to_s16(5.f) == 32767);
+	ZN_TEST_ASSERT(snorm_to_s16(-5.f) == -32767);
+}
 
 void test_encode_weights_packed_u16() {
 	FixedArray<uint8_t, 4> weights;
