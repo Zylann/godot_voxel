@@ -1163,22 +1163,6 @@ void VoxelLodTerrain::_notification(int p_what) {
 	}
 }
 
-Vector3 VoxelLodTerrain::get_local_viewer_pos() const {
-	// Pick this by default
-	Vector3 pos = _update_data->state.lods[0].last_viewer_data_block_pos << get_data_block_size_pow2();
-
-	// TODO Support for multiple viewers, this is a placeholder implementation
-	VoxelEngine::get_singleton().for_each_viewer( //
-			[&pos](ViewerID id, const VoxelEngine::Viewer &viewer) { //
-				pos = viewer.world_position;
-			}
-	);
-
-	const Transform3D world_to_local = get_global_transform().affine_inverse();
-	pos = world_to_local.xform(pos);
-	return pos;
-}
-
 inline bool check_block_sizes(int data_block_size, int mesh_block_size) {
 	return (data_block_size == 16 || data_block_size == 32) && (mesh_block_size == 16 || mesh_block_size == 32) &&
 			mesh_block_size >= data_block_size;
@@ -1244,9 +1228,6 @@ void VoxelLodTerrain::process(float delta) {
 
 		apply_main_thread_update_tasks();
 
-		// Get viewer location in voxel space
-		const Vector3 viewer_pos = get_local_viewer_pos();
-
 		// Copy viewers
 		{
 			VoxelLodTerrainUpdateData &update_data = *_update_data;
@@ -1265,7 +1246,6 @@ void VoxelLodTerrain::process(float delta) {
 				_streaming_dependency,
 				_meshing_dependency,
 				VoxelEngine::get_singleton().get_shared_viewers_data_from_default_world(),
-				viewer_pos,
 				_volume_id,
 				get_global_transform()
 		));

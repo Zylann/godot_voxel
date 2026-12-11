@@ -10,7 +10,8 @@ namespace {
 void process_unload_data_blocks_sliding_box(
 		VoxelLodTerrainUpdateData::State &state,
 		VoxelData &data,
-		Vector3 p_viewer_pos,
+		const Vector3 p_viewer_pos,
+		const bool p_viewer_pos_valid,
 		StdVector<VoxelData::BlockToSave> *blocks_to_save,
 		const VoxelLodTerrainUpdateData::Settings &settings
 ) {
@@ -22,8 +23,9 @@ void process_unload_data_blocks_sliding_box(
 	// This should be the same distance relatively to each LOD
 	const int data_block_size = data.get_block_size();
 	const int data_block_size_po2 = data.get_block_size_po2();
-	const int data_block_region_extent =
-			VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, data_block_size);
+	const int data_block_region_extent = p_viewer_pos_valid
+			? VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, data_block_size)
+			: 0; // No viewer
 	const Box3i bounds_in_voxels = data.get_bounds();
 
 	const int mesh_block_size = 1 << settings.mesh_block_size_po2;
@@ -117,7 +119,8 @@ void process_unload_data_blocks_sliding_box(
 
 void process_unload_mesh_blocks_sliding_box(
 		VoxelLodTerrainUpdateData::State &state,
-		Vector3 p_viewer_pos,
+		const Vector3 p_viewer_pos,
+		const bool p_viewer_pos_valid,
 		const VoxelLodTerrainUpdateData::Settings &settings,
 		const VoxelData &data
 ) {
@@ -127,8 +130,9 @@ void process_unload_mesh_blocks_sliding_box(
 	// This should be the same distance relatively to each LOD
 	const int mesh_block_size_po2 = settings.mesh_block_size_po2;
 	const int mesh_block_size = 1 << mesh_block_size_po2;
-	const int mesh_block_region_extent =
-			VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, mesh_block_size);
+	const int mesh_block_region_extent = p_viewer_pos_valid
+			? VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, mesh_block_size)
+			: 0; // No viewer
 	const int lod_count = data.get_lod_count();
 	const Box3i bounds_in_voxels = data.get_bounds();
 
@@ -190,7 +194,8 @@ void process_unload_mesh_blocks_sliding_box(
 
 void process_octrees_sliding_box(
 		VoxelLodTerrainUpdateData::State &state,
-		Vector3 p_viewer_pos,
+		const Vector3 p_viewer_pos,
+		const bool p_viewer_pos_valid,
 		const VoxelLodTerrainUpdateData::Settings &settings,
 		const VoxelData &data
 ) {
@@ -201,7 +206,8 @@ void process_octrees_sliding_box(
 	const unsigned int mesh_block_size_po2 = settings.mesh_block_size_po2;
 	const unsigned int octree_size_po2 = LodOctree::get_octree_size_po2(mesh_block_size_po2, lod_count);
 	const unsigned int octree_size = 1 << octree_size_po2;
-	const unsigned int octree_region_extent = 1 + settings.view_distance_voxels / (1 << octree_size_po2);
+	const unsigned int octree_region_extent =
+			p_viewer_pos_valid ? (1 + settings.view_distance_voxels / (1 << octree_size_po2)) : 0;
 
 	const Vector3i viewer_octree_pos =
 			(math::floor_to_int(p_viewer_pos) + Vector3iUtil::create(octree_size / 2)) >> octree_size_po2;
@@ -737,7 +743,8 @@ void process_octrees_fitting(
 void process_octree_streaming(
 		VoxelLodTerrainUpdateData::State &state,
 		VoxelData &data,
-		Vector3 viewer_pos,
+		Span<const std::pair<ViewerID, VoxelEngine::Viewer>> viewers,
+		const Transform3D &volume_transform,
 		StdVector<VoxelData::BlockToSave> *data_blocks_to_save,
 		StdVector<VoxelLodTerrainUpdateData::BlockToLoad> &data_blocks_to_load,
 		const VoxelLodTerrainUpdateData::Settings &settings,
@@ -745,18 +752,26 @@ void process_octree_streaming(
 ) {
 	ZN_PROFILE_SCOPE();
 
+	// TODO Octree streaming does not yet support multiple viewers.
+	const Transform3D world_to_local_transform = volume_transform.affine_inverse();
+	const Vector3 viewer_pos =
+			viewers.size() == 0 ? Vector3() : world_to_local_transform.xform(viewers[0].second.world_position);
+	const bool viewer_pos_valid = viewers.size() > 0;
+
 	// Unload data blocks falling out of block region extent.
 	// We only unload data if data streaming is enabled. Otherwise it's always loaded.
 	if (data.is_streaming_enabled()) {
-		process_unload_data_blocks_sliding_box(state, data, viewer_pos, data_blocks_to_save, settings);
+		process_unload_data_blocks_sliding_box(
+				state, data, viewer_pos, viewer_pos_valid, data_blocks_to_save, settings
+		);
 	}
 
 	// Unload mesh blocks falling out of block region extent
-	process_unload_mesh_blocks_sliding_box(state, viewer_pos, settings, data);
+	process_unload_mesh_blocks_sliding_box(state, viewer_pos, viewer_pos_valid, settings, data);
 
 	// Create and remove octrees in a grid around the viewer.
 	// Mesh blocks drive the loading of voxel data and visuals.
-	process_octrees_sliding_box(state, viewer_pos, settings, data);
+	process_octrees_sliding_box(state, viewer_pos, viewer_pos_valid, settings, data);
 
 	state.stats.blocked_lods = 0;
 

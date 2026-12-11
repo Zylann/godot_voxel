@@ -14,7 +14,8 @@ namespace zylann::voxel {
 void process_octree_streaming(
 		VoxelLodTerrainUpdateData::State &state,
 		VoxelData &data,
-		Vector3 viewer_pos,
+		Span<const std::pair<ViewerID, VoxelEngine::Viewer>> viewers,
+		const Transform3D &volume_transform,
 		StdVector<VoxelData::BlockToSave> *data_blocks_to_save,
 		StdVector<VoxelLodTerrainUpdateData::BlockToLoad> &data_blocks_to_load,
 		const VoxelLodTerrainUpdateData::Settings &settings,

@@ -10,19 +10,18 @@ TaskPriority PriorityDependency::evaluate(uint8_t lod_index, uint8_t band2_prior
 
 	const StdVector<Vector3f> &viewer_positions = shared->viewers;
 	const unsigned int viewer_count = shared->viewers_count;
+	ZN_ASSERT_RETURN_V(viewer_count <= viewer_positions.size(), priority);
 
 	const Vector3f block_position = world_position;
 
-	float closest_distance_sq = 99999.f;
-	if (viewer_positions.size() == 0) {
-		// Assume origin
-		closest_distance_sq = math::length_squared(block_position);
-	} else {
-		for (unsigned int i = 0; i < viewer_count; ++i) {
-			const float d = math::distance_squared(viewer_positions[i], block_position);
-			if (d < closest_distance_sq) {
-				closest_distance_sq = d;
-			}
+	// When there are no viewers, we can't really prioritize by distance.
+	// For some tasks (meshing) it will likely cancel them.
+	float closest_distance_sq = 999999.f;
+
+	for (unsigned int i = 0; i < viewer_count; ++i) {
+		const float d = math::distance_squared(viewer_positions[i], block_position);
+		if (d < closest_distance_sq) {
+			closest_distance_sq = d;
 		}
 	}
 
