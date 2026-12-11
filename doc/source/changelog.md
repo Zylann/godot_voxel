@@ -12,6 +12,7 @@ I try to minimize breaking changes, but there are usually a few in each release 
 
 - Improvements
     - `VoxelGeneratorGraph`: Editor: added `Select` menu listing all named nodes
+    - `VoxelNode`: exposed `save_modified_blocks` rather than having them exclusively on its child classes (PR #909)
 
 - Fixes
     - Fixed some cases of very long shutdowns due to generation or meshing tasks not getting cancelled
@@ -20,6 +21,8 @@ I try to minimize breaking changes, but there are usually a few in each release 
     - `VoxelGeneratorGraph`: fixed `use_xz_caching` never skipping any operation (inputs other than X and Z dragged the whole graph into the outer group), and constant fills of skipped operations being applied to the wrong ones once it does
     - `VoxelGeneratorImage`: removed error spam when assigning a new instance to a terrain in the editor before an image was set
     - `VoxelGeneratorImage`: fixed crash after assigning an image of size (0,0)
+    - `VoxelLodTerrain`: fixed crash with detail normalmaps without octahedral encoding, when using the CPU backend or when using GPU and going near edited terrain (PR #913)
+    - `VoxelLodTerrain`: fixed crash `"mesh_block_it != lod.mesh_map_state.map.end()" is false` that could occur in some cases with Clipbox streaming system (#914)
     - `VoxelMeshSDF`: fixed different result between `bake` and `bake_async` when not using floodfill mode (#898)
 
 
