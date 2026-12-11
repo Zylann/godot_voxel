@@ -117,6 +117,7 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_unordered_remove_if);
 	VOXEL_TEST(test_instance_data_serialization);
 	VOXEL_TEST(test_transform_3d_array_zxy);
+	VOXEL_TEST(test_sdf_16bit_encoding_roundtrip);
 	VOXEL_TEST(test_octree_update);
 	VOXEL_TEST(test_octree_find_in_box);
 	VOXEL_TEST(test_get_curve_monotonic_sections);
@@ -160,6 +161,8 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_stream_sqlite_transaction_recovery);
 #endif
 	VOXEL_TEST(test_sdf_hemisphere);
+	VOXEL_TEST(test_sdf_subtract_16bit_order_independent);
+	VOXEL_TEST(test_sdf_ops_16bit_exact_at_full_strength);
 	VOXEL_TEST(test_fnl_range);
 	VOXEL_TEST(test_voxel_buffer_set_channel_bytes);
 	VOXEL_TEST(test_voxel_buffer_get_channel_bytes);

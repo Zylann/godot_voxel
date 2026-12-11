@@ -271,24 +271,30 @@ struct SdfOperation16bit {
 	}
 };
 
+// At full strength these return the combined value itself rather than `lerp(a, x, 1)`: in floating point,
+// `a + (x - a) * 1` is not always exactly `x`, so the result (after quantization) could depend on the previous value
+// `a` even where the shape wins, which made repeated or reordered edits differ by one quantization step.
+
 struct SdfUnion {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, math::sdf_union(a, b), strength);
+		const float x = math::sdf_union(a, b);
+		return strength == 1.f ? x : math::lerp(a, x, strength);
 	}
 };
 
 struct SdfSubtract {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, math::sdf_subtract(a, b), strength);
+		const float x = math::sdf_subtract(a, b);
+		return strength == 1.f ? x : math::lerp(a, x, strength);
 	}
 };
 
 struct SdfSet {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, b, strength);
+		return strength == 1.f ? b : math::lerp(a, b, strength);
 	}
 };
 
