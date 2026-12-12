@@ -24,11 +24,37 @@
 		</method>
 	</methods>
 	<members>
+		<member name="rounding_amount" type="float" setter="set_rounding_amount" getter="get_rounding_amount" default="0.1">
+			Nominal bevel radius shared by enabled models in this library, in voxel units, clamped to 0 through 0.25. The local radius is reduced near exposed three-edge corners and tapered contacts. Values below 0.001 are treated as zero to keep generated triangles stable at floating-point mesh precision. Zero disables rounding geometry. Only models with [member VoxelBlockyModel.rounding_enabled] enabled and supported cube geometry are affected. Bake the library and remesh affected terrain after changing this at runtime.
+		</member>
+		<member name="rounding_taper_distance" type="float" setter="set_rounding_taper_distance" getter="get_rounding_taper_distance" default="0.4">
+			Distance in voxel units used by each transition from a square contact toward the nominal bevel radius, clamped to 0.01 through 1.0. Transitions from opposite ends multiply where they overlap, so an edge may not reach the nominal radius. Values 0.4, 0.6, 0.8 and 1.0 mean 40%, 60%, 80% and 100% of one voxel edge. This setting is independent of the bevel radius. Bake the library and remesh affected terrain after changing this at runtime.
+		</member>
+		<member name="rounding_taper_profile" type="int" setter="set_rounding_taper_profile" getter="get_rounding_taper_profile" enum="VoxelBlockyLibraryBase.RoundingTaperProfile" default="0">
+			Shape of the edge transition over [member rounding_taper_distance], independent of [member rounding_amount]. Bake the library and remesh affected terrain after changing this at runtime.
+		</member>
+		<member name="rounding_lod_edge_length" type="float" setter="set_rounding_lod_edge_length" getter="get_rounding_lod_edge_length" default="0.043">
+			When above zero, each mesh surface containing rounded cubes also carries one lower level of detail in which those cubes are drawn with their original, non-rounded faces. Other geometry is the same in both levels. Godot's automatic mesh LOD then draws distant chunks without rounding, which removes most of the triangles added by rounding. Set it to zero to disable this and keep rounding at any distance.
+			This value is the edge length Godot associates with that level: the renderer switches a chunk to it when this length covers fewer pixels on screen than [member Viewport.mesh_lod_threshold] (1 pixel by default). With a perspective camera the switch distance from a chunk's bounding box is [code]rounding_lod_edge_length * viewport_height / (2 * tan(fov / 2) * mesh_lod_threshold)[/code]. For example, with a 1080 pixel high viewport and a 75 degree vertical field of view, the default of 0.043 switches at about 30 units, and 0.085 at about 60.
+			The level shares the vertex arrays of the full mesh: the original corner vertices of affected cubes are appended to them, and only an index array is added. Collision meshes are not affected. It applies to meshes at full resolution, as built by [VoxelTerrain] and [method VoxelMesher.build_mesh]. Bake the library and remesh affected terrain after changing this at runtime.
+		</member>
 		<member name="bake_tangents" type="bool" setter="set_bake_tangents" getter="get_bake_tangents" default="true">
 			Enable this option if you need normal mapping on your voxels. If you don't need it, disabling can reduce memory usage and give a small speed boost.
 		</member>
 	</members>
 	<constants>
+		<constant name="ROUNDING_TAPER_LINEAR" value="0" enum="RoundingTaperProfile">
+			Linear transition: t. Here t is normalized distance through the taper.
+		</constant>
+		<constant name="ROUNDING_TAPER_EASE_IN" value="1" enum="RoundingTaperProfile">
+			Quadratic ease-in transition: t squared. Here t is normalized distance through the taper.
+		</constant>
+		<constant name="ROUNDING_TAPER_EASE_OUT" value="2" enum="RoundingTaperProfile">
+			Quadratic ease-out transition: 1 minus (1 minus t) squared. Here t is normalized distance through the taper.
+		</constant>
+		<constant name="ROUNDING_TAPER_SMOOTHSTEP" value="3" enum="RoundingTaperProfile">
+			Smoothstep transition: t squared times (3 minus 2 times t). Here t is normalized distance through the taper.
+		</constant>
 		<constant name="MAX_MODELS" value="65536">
 		</constant>
 		<constant name="MAX_MATERIALS" value="65536">

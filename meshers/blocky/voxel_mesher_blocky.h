@@ -85,8 +85,16 @@ public:
 		StdVector<Color> colors;
 		StdVector<int> indices;
 		StdVector<float> tangents;
+		// Lower level of detail for rounded cubes. `rounded_ranges` holds [begin, end) pairs into `indices`
+		// covering the triangles of rounded cubes. `flat_indices` draws the same cubes with their original
+		// faces, using vertices appended to the arrays above. The lower level is `indices` without those
+		// ranges, followed by `flat_indices`.
+		StdVector<int> flat_indices;
+		StdVector<int> rounded_ranges;
 
 		void clear() {
+			flat_indices.clear();
+			rounded_ranges.clear();
 			positions.clear();
 			normals.clear();
 			uvs.clear();

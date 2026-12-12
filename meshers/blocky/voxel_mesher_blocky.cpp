@@ -13,6 +13,7 @@
 #include "../../util/profiling.h"
 #include "blocky_fluids_meshing_impl.h"
 #include "blocky_lod_skirts.h"
+#include "blocky_round_meshing.h"
 #include "blocky_shadow_occluders.h"
 
 #ifdef ZN_GODOT
@@ -47,7 +48,8 @@ void generate_mesh(
 		const BakedLibrary &library,
 		const bool bake_occlusion,
 		const float baked_occlusion_darkness,
-		const TintSampler tint_sampler
+		const TintSampler tint_sampler,
+		const bool emit_flat_lod
 ) {
 	// TODO Optimization: not sure if this mandates a template function. There is so much more happening in this
 	// function other than reading voxels, although reading is on the hottest path. It needs to be profiled. If
@@ -147,6 +149,9 @@ void generate_mesh(
 
 				const BakedModel &voxel = library.models[voxel_id];
 				const BakedModel::Model &model = voxel.model;
+				// True while the original faces of a rounded cube emitted above are being written as its lower
+				// level of detail.
+				bool flat_pass = false;
 
 				// Calculate visibility of sides
 				uint32_t visible_sides_mask = 0;
@@ -173,6 +178,118 @@ void generate_mesh(
 					visible_sides_mask |= (1 << side);
 				}
 
+				if (visible_sides_mask != 0 && voxel.rounding_enabled && voxel.is_full_cube && library.rounding_amount > 0.f) {
+					const uint64_t shape = round_geometry::shape_key([&](int dx, int dy, int dz) {
+						const unsigned int id = type_buffer[voxel_index + dx * row_size + dy + dz * deck_size];
+						if (id == AIR_ID || !library.has_model(id)) {
+							return 0;
+						}
+						const BakedModel &neighbor = library.models[id];
+						// Transparent decorations and mesh-based water can opt out of this
+						// geometric neighborhood without changing rendering or collision rules.
+						if (neighbor.empty || neighbor.fluid_index != NULL_FLUID_INDEX ||
+							!neighbor.rounding_affects_neighbors) {
+							return 0;
+						}
+						return neighbor.rounding_enabled && neighbor.is_full_cube ? 1 : 2;
+					});
+					if (shape != 0) {
+						FixedArray<FixedArray<uint8_t, 4>, 6> occlusion{};
+						if (bake_occlusion) {
+							for (unsigned int side = 0; side < Cube::SIDE_COUNT; ++side) {
+								uint8_t corners[8] = {};
+								for (unsigned int j = 0; j < 4; ++j) {
+									const unsigned int edge = Cube::g_side_edges[side][j];
+									if (contributes_to_ao(
+												library, type_buffer[voxel_index + edge_neighbor_lut[edge]]
+										)) {
+										++corners[Cube::g_edge_corners[edge][0]];
+										++corners[Cube::g_edge_corners[edge][1]];
+									}
+								}
+								for (unsigned int j = 0; j < 4; ++j) {
+									const unsigned int corner = Cube::g_side_corners[side][j];
+									if (corners[corner] == 2) {
+										corners[corner] = 3;
+									} else if (contributes_to_ao(
+													   library, type_buffer[voxel_index + corner_neighbor_lut[corner]]
+											   )) {
+										++corners[corner];
+									}
+									occlusion[side][j] = corners[corner];
+								}
+							}
+						}
+						// Where this voxel's rounded triangles begin, in each index array it writes to.
+						FixedArray<int, MAX_SURFACES> rounded_begins;
+						if (emit_flat_lod) {
+							for (unsigned int s = 0; s < model.surface_count; ++s) {
+								rounded_begins[s] =
+										out_arrays_per_material[model.surfaces[s].material_id].indices.size();
+							}
+						}
+						if (append_rounded_model(
+									shape,
+									voxel,
+									library,
+									visible_sides_mask,
+									Vector3f(x - 1, y - 1, z - 1),
+									voxel.color * tint_sampler.evaluate(Vector3i(x, y, z)),
+									occlusion,
+									baked_occlusion_darkness,
+									out_arrays_per_material,
+									index_offsets,
+									collision_surface,
+									collision_surface_index_offset
+							)) {
+							if (!emit_flat_lod) {
+								continue;
+							}
+							// The same voxel with its original faces is its lower level of detail. Where the
+							// rounded form is not larger (a face among similar neighbors), its triangles are
+							// used by both levels and nothing more is stored.
+							unsigned int rounded_count = 0;
+							unsigned int flat_count = 0;
+							for (unsigned int s = 0; s < model.surface_count; ++s) {
+								bool counted = false;
+								for (unsigned int earlier = 0; earlier < s; ++earlier) {
+									counted = counted ||
+											model.surfaces[earlier].material_id == model.surfaces[s].material_id;
+								}
+								if (!counted) {
+									rounded_count +=
+											out_arrays_per_material[model.surfaces[s].material_id].indices.size() -
+											rounded_begins[s];
+								}
+								for (unsigned int side = 0; side < Cube::SIDE_COUNT; ++side) {
+									if ((visible_sides_mask & (1 << side)) != 0) {
+										flat_count += model.sides_surfaces[side][s].indices.size();
+									}
+								}
+							}
+							if (rounded_count <= flat_count) {
+								continue;
+							}
+							for (unsigned int s = 0; s < model.surface_count; ++s) {
+								bool recorded = false;
+								for (unsigned int earlier = 0; earlier < s; ++earlier) {
+									recorded = recorded ||
+											model.surfaces[earlier].material_id == model.surfaces[s].material_id;
+								}
+								VoxelMesherBlocky::Arrays &rounded_arrays =
+										out_arrays_per_material[model.surfaces[s].material_id];
+								const int rounded_end = rounded_arrays.indices.size();
+								if (!recorded && rounded_end > rounded_begins[s]) {
+									rounded_arrays.rounded_ranges.push_back(rounded_begins[s]);
+									rounded_arrays.rounded_ranges.push_back(rounded_end);
+								}
+							}
+							// Continue with the original faces below, written to the lower level only.
+							flat_pass = true;
+						}
+					}
+				}
+
 				uint8_t model_surface_count = model.surface_count;
 
 				Span<const BakedModel::Surface> model_surfaces = to_span(model.surfaces);
@@ -183,7 +300,7 @@ void generate_mesh(
 				// Hybrid approach: extract cube faces and decimate those that aren't visible,
 				// and still allow voxels to have geometry that is not a cube.
 
-				if (voxel.fluid_index != NULL_FLUID_INDEX) {
+				if (voxel.fluid_index != NULL_FLUID_INDEX && !flat_pass) {
 					if (!generate_fluid_model(
 								voxel,
 								type_buffer,
@@ -376,15 +493,17 @@ void generate_mesh(
 						const unsigned int index_count = side_indices.size();
 
 						{
-							int i = arrays.indices.size();
-							arrays.indices.resize(arrays.indices.size() + index_count);
-							int *w = arrays.indices.data();
+							StdVector<int> &dst_indices = flat_pass ? arrays.flat_indices : arrays.indices;
+							int i = dst_indices.size();
+							dst_indices.resize(dst_indices.size() + index_count);
+							int *w = dst_indices.data();
 							for (unsigned int j = 0; j < index_count; ++j) {
 								w[i++] = index_offset + side_indices[j];
 							}
 						}
 
-						if (collision_surface != nullptr && surface.collision_enabled) {
+						// The rounded form already provided this voxel's collision triangles.
+						if (collision_surface != nullptr && surface.collision_enabled && !flat_pass) {
 							StdVector<Vector3f> &dst_positions = collision_surface->positions;
 							StdVector<int> &dst_indices = collision_surface->indices;
 
@@ -416,7 +535,7 @@ void generate_mesh(
 				// Inside
 				for (unsigned int surface_index = 0; surface_index < model_surface_count; ++surface_index) {
 					const BakedModel::Surface &surface = model_surfaces[surface_index];
-					if (surface.positions.size() == 0) {
+					if (surface.positions.size() == 0 || flat_pass) {
 						continue;
 					}
 					// TODO Get rid of push_backs
@@ -638,12 +757,17 @@ void VoxelMesherBlocky::build(VoxelMesher::Output &output, const VoxelMesher::In
 	}
 
 	unsigned int material_count = 0;
+	float flat_lod_edge_length = 0.f;
 	{
 		// We can only access baked data. Only this data is made for multithreaded access.
 		RWLockRead lock(params.library->get_baked_data_rw_lock());
 		const blocky::BakedLibrary &library_baked_data = params.library->get_baked_data();
 
 		material_count = library_baked_data.indexed_materials_count;
+		// Only for full-resolution meshes: terrains with variable LOD have their own levels.
+		if (input.lod_index == 0 && library_baked_data.rounding_amount > 0.f) {
+			flat_lod_edge_length = library_baked_data.rounding_lod_edge_length;
+		}
 
 		if (arrays_per_material.size() < material_count) {
 			arrays_per_material.resize(material_count);
@@ -662,7 +786,8 @@ void VoxelMesherBlocky::build(VoxelMesher::Output &output, const VoxelMesher::In
 						library_baked_data,
 						params.bake_occlusion,
 						baked_occlusion_darkness,
-						tint_sampler
+						tint_sampler,
+						flat_lod_edge_length > 0.f
 				);
 				if (input.lod_index > 0) {
 					blocky::append_skirts(
@@ -681,7 +806,8 @@ void VoxelMesherBlocky::build(VoxelMesher::Output &output, const VoxelMesher::In
 						library_baked_data,
 						params.bake_occlusion,
 						baked_occlusion_darkness,
-						tint_sampler
+						tint_sampler,
+						flat_lod_edge_length > 0.f
 				);
 				if (input.lod_index > 0) {
 					blocky::append_skirts(model_ids, block_size, arrays_per_material, library_baked_data, tint_sampler);
@@ -749,6 +875,39 @@ void VoxelMesherBlocky::build(VoxelMesher::Output &output, const VoxelMesher::In
 			Output::Surface &surface = output.surfaces.back();
 			surface.arrays = mesh_arrays;
 			surface.material_index = material_index;
+
+			if (flat_lod_edge_length > 0.f && !arrays.rounded_ranges.empty()) {
+				// Lower level of detail: everything that is not a rounded cube, unchanged, followed by the
+				// rounded cubes drawn with their original faces. The renderer requires it to be strictly
+				// smaller than the full index array.
+				size_t rounded_total = 0;
+				for (size_t r = 0; r + 1 < arrays.rounded_ranges.size(); r += 2) {
+					rounded_total += arrays.rounded_ranges[r + 1] - arrays.rounded_ranges[r];
+				}
+				const size_t lod_size = arrays.indices.size() - rounded_total + arrays.flat_indices.size();
+				if (lod_size > 0 && lod_size < arrays.indices.size()) {
+					PackedInt32Array lod_indices;
+					lod_indices.resize(lod_size);
+					int32_t *w = lod_indices.ptrw();
+					size_t written = 0;
+					int kept_from = 0;
+					for (size_t r = 0; r + 1 < arrays.rounded_ranges.size(); r += 2) {
+						const int begin = arrays.rounded_ranges[r];
+						for (int i = kept_from; i < begin; ++i) {
+							w[written++] = arrays.indices[i];
+						}
+						kept_from = arrays.rounded_ranges[r + 1];
+					}
+					for (int i = kept_from; i < int(arrays.indices.size()); ++i) {
+						w[written++] = arrays.indices[i];
+					}
+					for (const int index : arrays.flat_indices) {
+						w[written++] = index;
+					}
+					ZN_ASSERT(written == lod_size);
+					surface.lods[flat_lod_edge_length] = lod_indices;
+				}
+			}
 		}
 		//  else {
 		// 	// Empty
