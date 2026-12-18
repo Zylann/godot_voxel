@@ -63,8 +63,15 @@ bool decode_variant(Span<const uint8_t> src, Variant &dst, size_t &out_read_size
 	ZN_ASSERT_RETURN_V(pba_data != nullptr, false);
 	memcpy(pba_data, src.data(), src.size());
 	dst = ::godot::UtilityFunctions::bytes_to_var(pba);
-	// TODO Can't tell how many bytes were actually read!
-	out_read_size = src.size();
+	// `bytes_to_var` doesn't tell how many bytes were read. Callers decode several variants in a row from one buffer,
+	// so reporting the whole remaining span would skip every following variant. Encoding is canonical when objects
+	// are not allowed (which is the case here), so re-encoding the result gives the size that was consumed.
+	// TODO Optimization: this is a waste too. A length prefix per item in a future format version would avoid it.
+	const int64_t read_size = ::godot::UtilityFunctions::var_to_bytes(dst).size();
+	ZN_ASSERT_RETURN_V_MSG(
+			read_size > 0 && static_cast<size_t>(read_size) <= src.size(), false, "Failed to deserialize Variant"
+	);
+	out_read_size = read_size;
 	return true;
 #endif
 }

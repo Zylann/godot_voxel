@@ -541,8 +541,8 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 
 #ifdef VOXEL_ENABLE_INSTANCER
 	StdVector<uint8_t> &temp_data = get_tls_temp_block_data();
-#endif
 	StdVector<uint8_t> &temp_compressed_data = get_tls_temp_compressed_block_data();
+#endif
 
 	const BlockLocation::CoordinateFormat coordinate_format = p_connection->get_meta().coordinate_format;
 	const Box3i coordinate_range = BlockLocation::get_coordinate_range(coordinate_format);
@@ -554,8 +554,8 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 	_cache.flush([p_connection,
 #ifdef VOXEL_ENABLE_INSTANCER
 				  &temp_data,
-#endif
 				  &temp_compressed_data,
+#endif
 				  coordinate_range,
 				  compression_mode,
 				  lod_count](VoxelStreamCache::Block &block) {
@@ -578,19 +578,23 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 		}
 
 		// Save instances
-		temp_compressed_data.clear();
 #ifdef VOXEL_ENABLE_INSTANCER
-		if (block.instances != nullptr) {
-			temp_data.clear();
+		// Only write the instance column if instance data was saved in this block. Otherwise the upsert would write
+		// NULL over instances saved previously, when only the voxels of the block were saved.
+		if (block.has_instances) {
+			temp_compressed_data.clear();
+			if (block.instances != nullptr) {
+				temp_data.clear();
 
-			ERR_FAIL_COND(!serialize_instance_block_data(*block.instances, temp_data));
+				ERR_FAIL_COND(!serialize_instance_block_data(*block.instances, temp_data));
 
-			ERR_FAIL_COND(!CompressedData::compress(
-					to_span_const(temp_data), temp_compressed_data, CompressedData::COMPRESSION_NONE
-			));
+				ERR_FAIL_COND(!CompressedData::compress(
+						to_span_const(temp_data), temp_compressed_data, CompressedData::COMPRESSION_NONE
+				));
+			}
+			p_connection->save_block(loc, to_span(temp_compressed_data), sqlite::Connection::INSTANCES);
 		}
 #endif
-		p_connection->save_block(loc, to_span(temp_compressed_data), sqlite::Connection::INSTANCES);
 
 		// TODO Optimization: add a version of the query that can update both at once
 	});
