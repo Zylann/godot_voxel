@@ -34,6 +34,11 @@ void VoxelAStarGrid3DInternal::init_cache() {
 }
 
 bool VoxelAStarGrid3DInternal::is_solid(Vector3i pos) {
+	// Positions outside of the region would compute a chunk index outside of the cache
+	if (!get_region().contains(pos)) {
+		return false;
+	}
+
 	// TODO We could align the cache with the voxel chunk grid to avoid more expensive copies across chunk borders
 	const Vector3i gpos = pos - get_region().position;
 	const Vector3i cpos = gpos >> Chunk::SIZE_PO2;

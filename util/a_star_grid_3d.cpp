@@ -205,7 +205,8 @@ void AStarGrid3D::get_neighbor_positions(Vector3i pos, StdVector<Vector3i> &out_
 	ZN_PROFILE_SCOPE();
 
 	const Vector3i pos_below = pos - Vector3i(0, 1, 0);
-	const bool c_below = is_solid(pos_below);
+	// Outside of the region is treated as not solid, like every other neighbor query below
+	const bool c_below = _region.contains(pos_below) && is_solid(pos_below);
 
 	bool may_jump = false;
 

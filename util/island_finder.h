@@ -22,8 +22,10 @@ class IslandFinder {
 public:
 	static const int MAX_ISLANDS = 256;
 
+	// Returns false if the scan ran out of provisional labels (more than MAX_ISLANDS - 1 temporary islands were
+	// encountered). In that case `output` is cleared and `out_count` is set to 0.
 	template <typename VolumePredicate_F>
-	void scan_3d(Box3i box, VolumePredicate_F volume_predicate_func, Span<uint8_t> output, unsigned int *out_count) {
+	bool scan_3d(Box3i box, VolumePredicate_F volume_predicate_func, Span<uint8_t> output, unsigned int *out_count) {
 		const size_t volume = Vector3iUtil::get_volume_u64(box.size);
 		CRASH_COND(output.size() != volume);
 		memset(output.data(), 0, volume * sizeof(uint8_t));
@@ -63,8 +65,15 @@ public:
 						// TODO This soup of ifs is the first that worked for me, but there must be a way to simplify
 
 						if (left_label == 0 && top_label == 0 && back_label == 0) {
-							// TODO Make the algorithm return instead, it's hard for the caller to handle it otherwise
-							CRASH_COND(next_unique_label >= MAX_ISLANDS);
+							if (next_unique_label >= MAX_ISLANDS) {
+								// Ran out of provisional labels. Provisional labels are allocated before equivalences
+								// are merged, so this can happen even if the final number of islands is small.
+								memset(output.data(), 0, volume * sizeof(uint8_t));
+								if (out_count != nullptr) {
+									*out_count = 0;
+								}
+								return false;
+							}
 							_equivalences[next_unique_label] = 0;
 							label = next_unique_label;
 							++next_unique_label;
@@ -154,6 +163,8 @@ public:
 				c = e;
 			}
 		}
+
+		return true;
 	}
 
 private:

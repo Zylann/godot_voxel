@@ -155,7 +155,7 @@ Array separate_floating_chunks(
 		// TODO Allow to run the algorithm at a different LOD, to trade precision for speed
 		ZN_PROFILE_SCOPE_NAMED("CCL scan");
 		IslandFinder island_finder;
-		island_finder.scan_3d(
+		const bool scan_ok = island_finder.scan_3d(
 				Box3i(Vector3i(), world_box.size),
 				[&source_copy_buffer](Vector3i pos) {
 					// TODO Can be optimized further with direct access
@@ -163,6 +163,12 @@ Array separate_floating_chunks(
 				},
 				to_span(ccl_output),
 				&label_count
+		);
+		ERR_FAIL_COND_V_MSG(
+				!scan_ok,
+				Array(),
+				"Too many separate voxel groups in the box (the labelling ran out of temporary labels), try a "
+				"smaller box"
 		);
 	}
 

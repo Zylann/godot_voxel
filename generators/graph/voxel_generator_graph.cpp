@@ -119,6 +119,8 @@ bool VoxelGeneratorGraph::is_using_subdivision() const {
 }
 
 void VoxelGeneratorGraph::set_subdivision_size(int size) {
+	// 0 would divide by zero, and a negative size would make the section loop never end
+	ERR_FAIL_COND_MSG(size < 1, "Subdivision size must be at least 1");
 	_subdivision_size = size;
 }
 
@@ -708,11 +710,13 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 	const float clip_threshold = _sdf_clip_threshold * stride;
 
 	// Block size must be a multiple of section size, as all sections must have the same size
-	const bool can_use_subdivision =
-			(bs.x % _subdivision_size == 0) && (bs.y % _subdivision_size == 0) && (bs.z % _subdivision_size == 0);
+	// Read once, the property can be changed from the main thread while this runs on a worker
+	const int subdivision_size = _subdivision_size;
+	const bool can_use_subdivision = subdivision_size > 0 && (bs.x % subdivision_size == 0) &&
+			(bs.y % subdivision_size == 0) && (bs.z % subdivision_size == 0);
 
 	const Vector3i section_size =
-			_use_subdivision && can_use_subdivision ? Vector3iUtil::create(_subdivision_size) : bs;
+			_use_subdivision && can_use_subdivision ? Vector3iUtil::create(subdivision_size) : bs;
 	// ERR_FAIL_COND_V(bs.x % section_size != 0, result);
 	// ERR_FAIL_COND_V(bs.y % section_size != 0, result);
 	// ERR_FAIL_COND_V(bs.z % section_size != 0, result);
@@ -2585,7 +2589,11 @@ void VoxelGeneratorGraph::_bind_methods() {
 			"is_using_optimized_execution_map"
 	);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_subdivision"), "set_use_subdivision", "is_using_subdivision");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "subdivision_size"), "set_subdivision_size", "get_subdivision_size");
+	ADD_PROPERTY(
+			PropertyInfo(Variant::INT, "subdivision_size", PROPERTY_HINT_RANGE, "1,64,1,or_greater"),
+			"set_subdivision_size",
+			"get_subdivision_size"
+	);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_xz_caching"), "set_use_xz_caching", "is_using_xz_caching");
 	ADD_PROPERTY(
 			PropertyInfo(Variant::BOOL, "debug_block_clipping"), "set_debug_clipped_blocks", "is_debug_clipped_blocks"
