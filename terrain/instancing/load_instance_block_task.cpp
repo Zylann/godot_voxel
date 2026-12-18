@@ -270,7 +270,7 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 		o.render_block_position = _render_grid_position;
 		o.transforms = std::move(layer.transforms);
 		{
-			MutexLock(_output_queue->mutex);
+			MutexLock mlock(_output_queue->mutex);
 			_output_queue->results.push_back(std::move(o));
 		}
 	}
