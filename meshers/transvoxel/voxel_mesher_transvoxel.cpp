@@ -407,6 +407,8 @@ Ref<ArrayMesh> VoxelMesherTransvoxel::build_transition_mesh(Ref<godot::VoxelBuff
 	s_mesh_arrays.clear();
 
 	ERR_FAIL_COND_V(voxels.is_null(), Ref<ArrayMesh>());
+	// Directions outside of 0..5 reach a CRASH_NOW() in the transition mesh builder
+	ERR_FAIL_INDEX_V(direction, Cube::SIDE_COUNT, Ref<ArrayMesh>());
 
 	if (voxels->is_uniform(VoxelBuffer::CHANNEL_SDF)) {
 		// Uniform SDF won't produce any surface

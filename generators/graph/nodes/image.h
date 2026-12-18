@@ -233,6 +233,10 @@ void register_image_nodes(Span<NodeType> types) {
 									   .format(varray(Image::get_class_static())));
 				return;
 			}
+			if (image->is_empty()) {
+				ctx.make_error(String(ZN_TTR("{0} is empty")).format(varray(Image::get_class_static())));
+				return;
+			}
 			ImageRangeGrid *im_range = ZN_NEW(ImageRangeGrid);
 			im_range->generate(**image);
 			const float factor = ctx.get_param(2);

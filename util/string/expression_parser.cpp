@@ -431,6 +431,8 @@ Result parse_expression(
 	StdVector<UniquePtr<Node>> operand_stack;
 	int precedence_base = 0;
 	bool previous_was_operand = false;
+	// True if the previous token closed a parenthesized group or a function call. Such a group acts as an operand.
+	bool previous_closed_group = false;
 
 	while (tokenizer.get_next(token)) {
 		if (in_argument_list && token.type == Token::COMMA) {
@@ -438,6 +440,7 @@ Result parse_expression(
 		}
 
 		bool current_is_operand = false;
+		bool current_closed_group = false;
 
 		OperatorNode::Operation op_type;
 		if (as_operator(token.type, op_type)) {
@@ -475,13 +478,24 @@ Result parse_expression(
 			current_is_operand = true;
 
 		} else if (token.type == Token::PARENTHESIS_OPEN) {
-			if (operand_stack.size() > 0 && operand_stack.back()->type == Node::VARIABLE) {
+			if (previous_was_operand && !previous_closed_group && operand_stack.size() > 0 &&
+				operand_stack.back()->type == Node::VARIABLE) {
 				Error fn_error = parse_function(tokenizer, operand_stack, functions);
 				if (fn_error.id != ERROR_NONE) {
 					Result result;
 					result.error = fn_error;
 					return result;
 				}
+				// The function call is an operand
+				current_is_operand = true;
+				current_closed_group = true;
+
+			} else if (previous_was_operand) {
+				// Such as `2(3)` or `(1)(2)`
+				Result result;
+				result.error.id = ERROR_MULTIPLE_OPERANDS;
+				result.error.position = tokenizer.get_position();
+				return result;
 
 			} else {
 				// Increase precedence for what will go inside parenthesis
@@ -500,6 +514,9 @@ Result parse_expression(
 			}
 			precedence_base -= MAX_PRECEDENCE;
 			ZN_ASSERT(precedence_base >= 0);
+			// A closed group acts as an operand, so `(a)b` is detected as two operands without an operator
+			current_is_operand = true;
+			current_closed_group = true;
 
 		} else {
 			Result result;
@@ -509,6 +526,7 @@ Result parse_expression(
 		}
 
 		previous_was_operand = current_is_operand;
+		previous_closed_group = current_closed_group;
 	}
 
 	if (tokenizer.get_error() != ERROR_NONE) {
@@ -544,7 +562,12 @@ Result parse_expression(
 
 	Result result;
 
-	ZN_ASSERT(operand_stack.size() <= 1);
+	if (operand_stack.size() > 1) {
+		// Should have been caught earlier, but don't crash on user input
+		result.error.id = ERROR_MULTIPLE_OPERANDS;
+		result.error.position = tokenizer.get_position();
+		return result;
+	}
 	// The stack can be empty if the expression was empty
 	if (operand_stack.size() > 0) {
 		result.root = std::move(operand_stack.back());

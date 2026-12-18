@@ -75,6 +75,37 @@ void test_expression_parser() {
 		ZN_TEST_ASSERT(result.root == nullptr);
 	}
 	{
+		Result result = parse("(a)b", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_MULTIPLE_OPERANDS);
+		ZN_TEST_ASSERT(result.root == nullptr);
+	}
+	{
+		Result result = parse("2(3)", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_MULTIPLE_OPERANDS);
+		ZN_TEST_ASSERT(result.root == nullptr);
+	}
+	{
+		Result result = parse("(1)(2)", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_MULTIPLE_OPERANDS);
+		ZN_TEST_ASSERT(result.root == nullptr);
+	}
+	{
+		Result result = parse("1 (2)", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_MULTIPLE_OPERANDS);
+		ZN_TEST_ASSERT(result.root == nullptr);
+	}
+	{
+		Result result = parse("(1) 2", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_MULTIPLE_OPERANDS);
+		ZN_TEST_ASSERT(result.root == nullptr);
+	}
+	{
+		// A variable followed by a parenthesized group after an operator is not a function call
+		Result result = parse("x + (y)", Span<const Function>());
+		ZN_TEST_ASSERT(result.error.id == ERROR_NONE);
+		ZN_TEST_ASSERT(result.root != nullptr);
+	}
+	{
 		Result result = parse("???", Span<const Function>());
 		ZN_TEST_ASSERT(result.error.id == ERROR_INVALID_TOKEN);
 		ZN_TEST_ASSERT(result.root == nullptr);
