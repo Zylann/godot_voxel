@@ -1250,8 +1250,11 @@ CompilationResult evaluate_single_node(
 	StdVector<uint16_t> program;
 	StdVector<Runtime::HeapResource> heap_resources;
 
+	// Size `values` once before taking pointers into it, resizing later could reallocate and leave the buffers
+	// dangling.
+	values.resize(node.inputs.size() + node.outputs.size());
 	for (unsigned int i = 0; i < node.inputs.size(); ++i) {
-		values.push_back(node.default_inputs[i]);
+		values[i] = node.default_inputs[i];
 	}
 	for (unsigned int i = 0; i < node.inputs.size(); ++i) {
 		Runtime::Buffer buffer;
@@ -1264,7 +1267,6 @@ CompilationResult evaluate_single_node(
 		input_indices.push_back(i);
 	}
 
-	values.resize(values.size() + node.outputs.size());
 	for (unsigned int i = 0; i < node.outputs.size(); ++i) {
 		const unsigned int value_index = node.inputs.size() + i;
 

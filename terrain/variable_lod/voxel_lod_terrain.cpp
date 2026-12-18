@@ -900,6 +900,9 @@ void VoxelLodTerrain::reset_mesh_maps() {
 
 		// mesh_map.for_each_block(BeforeUnloadMeshAction{ _shader_material_pool });
 
+		// The fading list holds raw pointers to mesh blocks, which `clear()` is about to delete
+		_fading_blocks_per_lod[lod_index].clear();
+
 		// Instance new maps if we have more lods, or clear them otherwise
 		if (lod_index < lod_count) {
 			mesh_map.clear();
@@ -1917,6 +1920,8 @@ void VoxelLodTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 		if (block != nullptr) {
 			// No surface anymore in this block, destroy it
 			// TODO Factor removal in a function, it's done in a few places
+			// The block may be fading, and its deletion is deferred, so unlist it before it dangles
+			_fading_blocks_per_lod[ob.lod].erase(ob.position);
 			mesh_map.remove_block(ob.position, BeforeUnloadMeshAction{ _shader_material_pool });
 
 #ifdef VOXEL_ENABLE_INSTANCER

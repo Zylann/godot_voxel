@@ -879,12 +879,14 @@ void VoxelLodTerrainUpdateTask::run(ThreadedTaskContext &ctx) {
 	ZN_PROFILE_SCOPE();
 
 	struct SetCompleteOnScopeExit {
-		std::atomic_bool &_complete;
-		SetCompleteOnScopeExit(std::atomic_bool &b) : _complete(b) {}
+		VoxelLodTerrainUpdateData &_update_data;
+		SetCompleteOnScopeExit(VoxelLodTerrainUpdateData &ud) : _update_data(ud) {}
 		~SetCompleteOnScopeExit() {
-			_complete = true;
+			_update_data.notify_task_complete();
 		}
 	};
+
+	_has_run = true;
 
 #ifdef DEV_ENABLED
 	CRASH_COND(_update_data == nullptr);
@@ -922,7 +924,7 @@ void VoxelLodTerrainUpdateTask::run(ThreadedTaskContext &ctx) {
 	}
 #endif
 
-	SetCompleteOnScopeExit scoped_complete(update_data.task_is_complete);
+	SetCompleteOnScopeExit scoped_complete(update_data);
 
 	CRASH_COND_MSG(update_data.task_is_complete, "Expected only one update task to run on a given volume");
 	MutexLock mutex_lock(update_data.completion_mutex);
