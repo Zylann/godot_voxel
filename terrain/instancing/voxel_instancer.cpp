@@ -160,7 +160,7 @@ void VoxelInstancer::_notification(int p_what) {
 				if (vlt != nullptr) {
 					vlt->set_instancer(nullptr);
 				} else {
-					VoxelTerrain *vt = Object::cast_to<VoxelTerrain>(get_parent());
+					VoxelTerrain *vt = Object::cast_to<VoxelTerrain>(_parent);
 					if (vt != nullptr) {
 						vt->set_instancer(nullptr);
 					}
