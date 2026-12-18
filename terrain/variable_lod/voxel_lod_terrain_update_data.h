@@ -13,6 +13,9 @@
 #include "../voxel_mesh_map.h"
 #include "lod_octree.h"
 
+#include <condition_variable>
+#include <mutex>
+
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
 #include "../../engine/detail_rendering/detail_rendering.h"
 #endif
@@ -341,10 +344,14 @@ struct VoxelLodTerrainUpdateData {
 		Stats stats;
 	};
 
-	// Set to true when the update task is finished
+	// Set to true when the update task is finished. Set to false by the main thread when it schedules a task.
+	// When the task finishes, set it with `notify_task_complete()` so waiters wake up.
 	std::atomic_bool task_is_complete = { true };
 	// Will be locked as long as the update task is running.
 	BinaryMutex completion_mutex;
+	// Used to wait for `task_is_complete`, which covers a task that is scheduled but not running yet
+	std::mutex completion_cv_mutex;
+	std::condition_variable completion_cv;
 
 	Settings settings;
 	State state;
@@ -356,7 +363,22 @@ struct VoxelLodTerrainUpdateData {
 	// However it can stall for longer, so prefer using it when doing structural changes, such as changing LOD count,
 	// LOD distances, or the way the update logic runs.
 	void wait_for_end_of_task() {
+		// Locking `completion_mutex` alone isn't enough: the task only takes it once it starts running, and it can
+		// stay queued in the thread pool for several frames.
+		{
+			std::unique_lock<std::mutex> lock(completion_cv_mutex);
+			completion_cv.wait(lock, [this]() { return task_is_complete.load(); });
+		}
 		MutexLock lock(completion_mutex);
+	}
+
+	// Called by the update task when it is done, or when it is destroyed without having run.
+	void notify_task_complete() {
+		{
+			std::lock_guard<std::mutex> lock(completion_cv_mutex);
+			task_is_complete = true;
+		}
+		completion_cv.notify_all();
 	}
 };
 
