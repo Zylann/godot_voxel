@@ -288,22 +288,21 @@ void VoxelToolBuffer::do_path(Span<const Vector3> positions, Span<const float> r
 		if (get_channel() == VoxelBuffer::CHANNEL_SDF) {
 			switch (get_mode()) {
 				case MODE_ADD: {
-					// TODO Support other depths, format should be accessible from the volume. Or separate encoding?
-					ops::SdfOperation16bit<ops::SdfUnion, ops::SdfRoundCone> op;
+					ops::SdfOperation<ops::SdfUnion, ops::SdfRoundCone> op;
 					op.shape = shape;
 					op.op.strength = get_sdf_strength();
 					dst.write_box(local_box, VoxelBuffer::CHANNEL_SDF, op, Vector3i());
 				} break;
 
 				case MODE_REMOVE: {
-					ops::SdfOperation16bit<ops::SdfSubtract, ops::SdfRoundCone> op;
+					ops::SdfOperation<ops::SdfSubtract, ops::SdfRoundCone> op;
 					op.shape = shape;
 					op.op.strength = get_sdf_strength();
 					dst.write_box(local_box, VoxelBuffer::CHANNEL_SDF, op, Vector3i());
 				} break;
 
 				case MODE_SET: {
-					ops::SdfOperation16bit<ops::SdfSet, ops::SdfRoundCone> op;
+					ops::SdfOperation<ops::SdfSet, ops::SdfRoundCone> op;
 					op.shape = shape;
 					op.op.strength = get_sdf_strength();
 					dst.write_box(local_box, VoxelBuffer::CHANNEL_SDF, op, Vector3i());
