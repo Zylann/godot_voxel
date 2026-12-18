@@ -333,7 +333,7 @@ private:
 
 	void save_all_modified_blocks(bool with_copy, std::shared_ptr<AsyncDependencyTracker> tracker) override;
 
-	void process_deferred_collision_updates(uint32_t timeout_msec);
+	void process_deferred_collision_updates(uint32_t timeout_usec);
 	void process_fading_blocks(float delta);
 
 	struct LocalCameraInfo {

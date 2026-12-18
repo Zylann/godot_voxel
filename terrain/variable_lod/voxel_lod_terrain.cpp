@@ -2306,12 +2306,13 @@ void VoxelLodTerrain::apply_detail_texture_update_to_block(
 
 #endif
 
-void VoxelLodTerrain::process_deferred_collision_updates(uint32_t timeout_msec) {
+void VoxelLodTerrain::process_deferred_collision_updates(uint32_t timeout_usec) {
 	ZN_PROFILE_SCOPE();
 
 	const unsigned int lod_count = get_lod_count();
 	// TODO We may move this in a time spread task somehow, the timeout does not account for them so could take longer
-	const uint64_t then = get_ticks_msec();
+	// The budget is in microseconds. Millisecond ticks would be too coarse for a budget of a few milliseconds.
+	const uint64_t then_usec = Time::get_singleton()->get_ticks_usec();
 
 	for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
 		VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
@@ -2344,7 +2345,7 @@ void VoxelLodTerrain::process_deferred_collision_updates(uint32_t timeout_msec) 
 			}
 
 			// We always process at least one, then we check the timeout
-			if (get_ticks_msec() - then >= timeout_msec) {
+			if (Time::get_singleton()->get_ticks_usec() - then_usec >= timeout_usec) {
 				return;
 			}
 		}
