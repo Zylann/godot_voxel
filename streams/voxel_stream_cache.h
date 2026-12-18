@@ -28,6 +28,9 @@ public:
 
 		VoxelBuffer voxels;
 #ifdef VOXEL_ENABLE_INSTANCER
+		// Same as voxels: `instances` being null can mean "instances were deleted" only if `has_instances` is true.
+		// Otherwise no instance data was saved in this block since the last flush, and it must be left untouched.
+		bool has_instances = false;
 		UniquePtr<InstanceBlockData> instances;
 #endif
 

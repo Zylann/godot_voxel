@@ -419,7 +419,7 @@ bool migrate_v3_to_v4(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 		}
 	}
 
-	ZN_ASSERT(mr.pos <= mr.data.size());
+	ZN_ASSERT_RETURN_V_MSG(mr.pos <= mr.data.size(), false, "Truncated v3 block");
 
 	// Copy everything up to beginning of metadata
 	dst.resize(mr.pos);
@@ -427,55 +427,88 @@ bool migrate_v3_to_v4(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 	// Set version
 	dst[0] = 4;
 
-	// Convert metadata
+	// Convert metadata.
+	// In v3 (see block_format_v3.md), channels are followed by an optional metadata section, which starts with a
+	// `uint32` size, and the block ends with a 4-byte epilogue. Both must be accounted for, and written back in v4.
 
-	const size_t total_metadata_size = mr.data.size() - mr.pos;
+	ZN_ASSERT_RETURN_V(mr.pos + BLOCK_TRAILING_MAGIC_SIZE <= mr.data.size(), false);
+	const size_t remaining_size = mr.data.size() - mr.pos - BLOCK_TRAILING_MAGIC_SIZE;
 
-	if (total_metadata_size > 0) {
-		MemoryWriter mw(dst, ENDIANNESS_LITTLE_ENDIAN);
+	MemoryWriter mw(dst, ENDIANNESS_LITTLE_ENDIAN);
 
-		struct L {
-			static bool convert_metadata_item(MemoryReader &mr, MemoryWriter &mw) {
-				// Read Variant
-				Variant src_meta;
-				size_t read_length;
-				const bool decode_success = zylann::godot::decode_variant(
-						Span<const uint8_t>(&mr.data[mr.pos], mr.data.size() - mr.pos), src_meta, read_length
+	if (remaining_size > 0) {
+		ZN_ASSERT_RETURN_V_MSG(remaining_size >= sizeof(uint32_t), false, "Invalid v3 metadata header");
+		const uint32_t v3_metadata_size = mr.get_32();
+		ZN_ASSERT_RETURN_V_MSG(
+				mr.pos + v3_metadata_size + BLOCK_TRAILING_MAGIC_SIZE <= mr.data.size(), false, "Invalid v3 metadata size"
+		);
+
+		if (v3_metadata_size > 0) {
+			// Only read within the metadata section
+			MemoryReader meta_reader(p_data.sub(mr.pos, v3_metadata_size), ENDIANNESS_LITTLE_ENDIAN);
+
+			StdVector<uint8_t> v4_metadata;
+			MemoryWriter meta_writer(v4_metadata, ENDIANNESS_LITTLE_ENDIAN);
+
+			struct L {
+				static bool convert_metadata_item(MemoryReader &mr, MemoryWriter &mw) {
+					ZN_ASSERT_RETURN_V(mr.pos < mr.data.size(), false);
+					// Read Variant
+					Variant src_meta;
+					size_t read_length;
+					const bool decode_success = zylann::godot::decode_variant(
+							Span<const uint8_t>(&mr.data[mr.pos], mr.data.size() - mr.pos), src_meta, read_length
+					);
+					ZN_ASSERT_RETURN_V_MSG(decode_success, false, "Failed to deserialize v3 Variant metadata");
+					mr.pos += read_length;
+					ZN_ASSERT_RETURN_V(mr.pos <= mr.data.size(), false);
+
+					// Write v4 equivalent
+					VoxelMetadata dst_meta;
+					godot::VoxelMetadataVariant *custom = ZN_NEW(godot::VoxelMetadataVariant);
+					custom->data = src_meta;
+					dst_meta.set_custom(godot::METADATA_TYPE_VARIANT, custom);
+					mw.store_8(dst_meta.get_type());
+					const size_t ss = custom->get_serialized_size();
+					const size_t prev_size = mw.data.size();
+					mw.data.resize(mw.data.size() + ss);
+					const size_t written_size = custom->serialize(Span<uint8_t>(mw.data.data() + prev_size, ss));
+					mw.data.resize(prev_size + written_size);
+
+					return true;
+				}
+			};
+
+			// Block metadata
+			ZN_ASSERT_RETURN_V(L::convert_metadata_item(meta_reader, meta_writer), false);
+
+			// Voxel metadata
+			while (meta_reader.pos < meta_reader.data.size()) {
+				ZN_ASSERT_RETURN_V_MSG(
+						meta_reader.pos + 3 * sizeof(uint16_t) <= meta_reader.data.size(),
+						false,
+						"Truncated v3 voxel metadata"
 				);
-				ZN_ASSERT_RETURN_V_MSG(decode_success, false, "Failed to deserialize v3 Variant metadata");
-				mr.pos += read_length;
-				ZN_ASSERT(mr.pos <= mr.data.size());
+				const uint16_t pos_x = meta_reader.get_16();
+				const uint16_t pos_y = meta_reader.get_16();
+				const uint16_t pos_z = meta_reader.get_16();
 
-				// Write v4 equivalent
-				VoxelMetadata dst_meta;
-				godot::VoxelMetadataVariant *custom = ZN_NEW(godot::VoxelMetadataVariant);
-				custom->data = src_meta;
-				dst_meta.set_custom(godot::METADATA_TYPE_VARIANT, custom);
-				mw.store_8(dst_meta.get_type());
-				const size_t ss = custom->get_serialized_size();
-				const size_t prev_size = mw.data.size();
-				mw.data.resize(mw.data.size() + ss);
-				const size_t written_size = custom->serialize(Span<uint8_t>(mw.data.data() + prev_size, ss));
-				mw.data.resize(prev_size + written_size);
+				meta_writer.store_16(pos_x);
+				meta_writer.store_16(pos_y);
+				meta_writer.store_16(pos_z);
 
-				return true;
+				ZN_ASSERT_RETURN_V(L::convert_metadata_item(meta_reader, meta_writer), false);
 			}
-		};
 
-		ZN_ASSERT_RETURN_V(L::convert_metadata_item(mr, mw), false);
-
-		while (mr.pos < mr.data.size()) {
-			const uint16_t pos_x = mr.get_16();
-			const uint16_t pos_y = mr.get_16();
-			const uint16_t pos_z = mr.get_16();
-
-			mw.store_16(pos_x);
-			mw.store_16(pos_y);
-			mw.store_16(pos_z);
-
-			ZN_ASSERT_RETURN_V(L::convert_metadata_item(mr, mw), false);
+			// v4 metadata section: size header followed by the data
+			mw.store_32(v4_metadata.size());
+			const size_t prev_size = dst.size();
+			dst.resize(prev_size + v4_metadata.size());
+			memcpy(dst.data() + prev_size, v4_metadata.data(), v4_metadata.size());
 		}
 	}
+
+	mw.store_32(BLOCK_TRAILING_MAGIC);
 
 #else
 	ZN_PRINT_ERROR("Cannot migrate block from v3 to v4, Godot Engine is required");
