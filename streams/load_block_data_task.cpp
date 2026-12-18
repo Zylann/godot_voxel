@@ -126,7 +126,7 @@ void LoadBlockDataTask::run(zylann::ThreadedTaskContext &ctx) {
 		if (instances_query.result == VoxelStream::RESULT_ERROR) {
 			ERR_PRINT("Error loading instance block");
 
-		} else if (voxel_query_data.result == VoxelStream::RESULT_BLOCK_FOUND) {
+		} else if (instances_query.result == VoxelStream::RESULT_BLOCK_FOUND) {
 			_instances = std::move(instances_query.data);
 		}
 		// If not found, instances will return null,
