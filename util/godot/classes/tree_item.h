@@ -14,9 +14,7 @@ namespace zylann::godot {
 namespace TreeItemUtilities {
 
 inline void set_auto_translate_mode(TreeItem &item, const unsigned int column, const AutoTranslateMode mode) {
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 4
 	item.set_auto_translate_mode(column, to_godot_auto_translate_mode(mode));
-#endif
 }
 
 } // namespace TreeItemUtilities

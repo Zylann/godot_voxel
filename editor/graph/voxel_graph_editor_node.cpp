@@ -23,7 +23,6 @@ VoxelGraphEditorNode *VoxelGraphEditorNode::create(const VoxelGraphFunction &gra
 	VoxelGraphEditorNode *node_view = memnew(VoxelGraphEditorNode);
 	node_view->set_position_offset(graph.get_node_gui_position(node_id) * EDSCALE);
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 2
 	// Don't translate title, it shows the node's name
 	{
 		Node *titlebar = node_view->get_titlebar_hbox();
@@ -33,7 +32,6 @@ VoxelGraphEditorNode *VoxelGraphEditorNode::create(const VoxelGraphFunction &gra
 			ZN_PRINT_ERROR("Title bar is null?");
 		}
 	}
-#endif
 
 	node_view->update_title(graph, node_id);
 
@@ -57,13 +55,7 @@ VoxelGraphEditorNode *VoxelGraphEditorNode::create(const VoxelGraphFunction &gra
 
 	node_view->_is_comment = is_comment;
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 1
-	if (is_comment) {
-		node_view->set_comment(true);
-	}
-#else
 	// TODO GraphEdit is under refactoring in Godot 4.2, comments are not available anymore
-#endif
 
 	node_view->update_layout(graph);
 

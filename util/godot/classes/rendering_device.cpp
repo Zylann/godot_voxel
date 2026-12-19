@@ -14,11 +14,7 @@ void free_rendering_device_rid(RenderingDevice &rd, RID rid) {
 	ZN_DSTACK();
 
 #if defined(ZN_GODOT)
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 5
-	rd.free(rid);
-#else
 	rd.free_rid(rid);
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 	rd.free_rid(rid);
@@ -74,11 +70,7 @@ PackedByteArray shader_compile_binary_from_spirv(RenderingDevice &rd, RDShaderSP
 
 		RenderingDevice::ShaderStageSPIRVData sd;
 		sd.shader_stage = stage;
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 2
-		sd.spir_v = bytecode;
-#else
 		sd.spirv = bytecode;
-#endif
 		stage_data.push_back(sd);
 	}
 
@@ -184,26 +176,10 @@ Error update_storage_buffer(
 		unsigned int size,
 		const PackedByteArray &pba
 ) {
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 2
-
-	// Godot versions up to 4.2 required to pass barrier options.
-	// At some point in development of 4.3, a render graph was added, which removed the need for this parameter.
-	// https://github.com/godotengine/godot/pull/84976
-
-#if defined(ZN_GODOT)
-	return rd.buffer_update(rid, offset, size, pba.ptr(), RenderingDevice::BARRIER_MASK_ALL_BARRIERS);
-#elif defined(ZN_GODOT_EXTENSION)
-	return rd.buffer_update(rid, offset, size, pba, RenderingDevice::BARRIER_MASK_ALL_BARRIERS);
-#endif
-
-#else // Godot 4.3 and later
-
 #if defined(ZN_GODOT)
 	return rd.buffer_update(rid, offset, size, pba.ptr());
 #elif defined(ZN_GODOT_EXTENSION)
 	return rd.buffer_update(rid, offset, size, pba);
-#endif
-
 #endif
 }
 

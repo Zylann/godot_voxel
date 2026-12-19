@@ -16,11 +16,7 @@ namespace zylann::godot {
 inline bool is_empty(const StringName &sn) {
 #ifdef ZN_GODOT
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-	return sn == StringName();
-#else
 	return sn.is_empty();
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 	return sn.is_empty();
