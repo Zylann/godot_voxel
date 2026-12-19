@@ -80,6 +80,9 @@ public:
 	void push(IGPUTask *task);
 	unsigned int get_pending_task_count() const;
 	bool is_running() const;
+	// True if the runner was started and could create a RenderingDevice. When false, pushed tasks are deleted without
+	// running, so callers needing results must use a CPU path instead.
+	bool has_device() const;
 
 private:
 	void thread_func();
@@ -98,7 +101,14 @@ private:
 	// block the calling thread and wait for the graphics card...
 	// Since we already have a thread pool, this thread is supposed to be mostly sleeping or waiting.
 	Thread _thread;
-	bool _running = false;
+	// Written by `start`/`stop` and read by the thread
+	std::atomic_bool _running{ false };
+	// Set by the thread once it tried to create its RenderingDevice. Read and written under `_mutex` when it matters
+	// for queued tasks.
+	enum DeviceState : uint8_t { DEVICE_PENDING, DEVICE_AVAILABLE, DEVICE_UNAVAILABLE };
+	std::atomic<DeviceState> _device_state{ DEVICE_PENDING };
+	// Posted by the thread once `_device_state` is no longer pending
+	Semaphore _device_init_semaphore;
 	std::atomic_uint32_t _pending_count = 0;
 };
 

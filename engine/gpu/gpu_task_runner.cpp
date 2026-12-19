@@ -28,6 +28,7 @@ void GPUTaskRunner::start() {
 	ZN_ASSERT(!_running);
 	ZN_PRINT_VERBOSE("Starting GPUTaskRunner");
 	_running = true;
+	_device_state = DEVICE_PENDING;
 	_thread.start(
 			[](void *p_userdata) {
 				GPUTaskRunner *runner = static_cast<GPUTaskRunner *>(p_userdata);
@@ -35,6 +36,10 @@ void GPUTaskRunner::start() {
 			},
 			this
 	);
+	// Wait until the thread knows whether it has a device, so `has_device()` gives a definite answer from now on.
+	// Otherwise callers would pick the CPU or GPU path depending on timing, and the two can give slightly different
+	// results.
+	_device_init_semaphore.wait();
 }
 
 void GPUTaskRunner::stop() {
@@ -45,15 +50,26 @@ void GPUTaskRunner::stop() {
 	_running = false;
 	_semaphore.post();
 	_thread.wait_to_finish();
+	_device_state = DEVICE_PENDING;
 }
 
 bool GPUTaskRunner::is_running() const {
 	return _running;
 }
 
+bool GPUTaskRunner::has_device() const {
+	return _device_state == DEVICE_AVAILABLE;
+}
+
 void GPUTaskRunner::push(IGPUTask *task) {
 	ZN_ASSERT_RETURN(task != nullptr);
 	MutexLock mlock(_mutex);
+	if (_device_state == DEVICE_UNAVAILABLE) {
+		// Nothing would ever run it. Tasks that only release or update GPU resources have nothing to do without a
+		// device. Tasks whose results are awaited must not be pushed in this case (see `has_device`).
+		ZN_DELETE(task);
+		return;
+	}
 	_shared_tasks.push_back(task);
 	_semaphore.post();
 	++_pending_count;
@@ -83,8 +99,22 @@ void GPUTaskRunner::thread_func() {
 
 	if (_rendering_device == nullptr) {
 		ZN_PRINT_VERBOSE("Could not create local RenderingDevice, GPU functionality won't be supported.");
+		{
+			MutexLock mlock(_mutex);
+			_device_state = DEVICE_UNAVAILABLE;
+			// Tasks pushed before we knew. They can't run.
+			for (IGPUTask *task : _shared_tasks) {
+				ZN_DELETE(task);
+			}
+			_shared_tasks.clear();
+			_pending_count = 0;
+		}
+		_device_init_semaphore.post();
 		return;
 	}
+
+	_device_state = DEVICE_AVAILABLE;
+	_device_init_semaphore.post();
 
 	_storage_buffer_pool.set_rendering_device(_rendering_device);
 	_base_resources.load(*_rendering_device);

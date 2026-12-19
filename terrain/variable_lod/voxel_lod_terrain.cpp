@@ -1187,7 +1187,7 @@ void VoxelLodTerrain::process(float delta) {
 	// TODO It is currently not possible to fully compile those shaders on the fly in a thread.
 	// The GLSL functions of VoxelGenerator need to be thread-safe. Compiling should be safe, but getting the source
 	// code isn't. VoxelGeneratorGraph's shader generation is not thread-safe, because it accesses its graph.
-	if (get_normalmap_use_gpu()) {
+	if (get_normalmap_use_gpu() && VoxelEngine::get_singleton().has_gpu_device()) {
 		Ref<VoxelGenerator> generator;
 		Ref<VoxelGenerator> generator_override = get_normalmap_generator_override();
 		if (generator_override.is_valid()) {
@@ -1203,7 +1203,7 @@ void VoxelLodTerrain::process(float delta) {
 #endif
 #endif
 #ifdef VOXEL_ENABLE_GPU
-	if (get_generator_use_gpu()) {
+	if (get_generator_use_gpu() && VoxelEngine::get_singleton().has_gpu_device()) {
 		Ref<VoxelGenerator> generator = get_generator();
 		if (generator.is_valid() && generator->supports_shaders() &&
 			generator->get_block_rendering_shader() == nullptr) {

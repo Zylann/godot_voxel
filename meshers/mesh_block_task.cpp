@@ -349,6 +349,10 @@ void MeshBlockTask::run(zylann::ThreadedTaskContext &ctx) {
 	}
 
 #ifdef VOXEL_ENABLE_GPU
+	if (_stage == 0 && block_generation_use_gpu && !VoxelEngine::get_singleton().has_gpu_device_or_warn()) {
+		// Without a device the GPU task would never complete, so fall back to the CPU
+		block_generation_use_gpu = false;
+	}
 	if (block_generation_use_gpu) {
 		if (_stage == 0) {
 			gather_voxels_gpu(ctx);
@@ -571,7 +575,8 @@ void MeshBlockTask::build_mesh() {
 		nm_task->priority_dependency = priority_dependency;
 #ifdef VOXEL_ENABLE_GPU
 		nm_task->use_gpu =
-				(detail_texture_use_gpu && nm_task->generator.is_valid() && nm_task->generator->supports_shaders());
+				(detail_texture_use_gpu && nm_task->generator.is_valid() && nm_task->generator->supports_shaders() &&
+				 VoxelEngine::get_singleton().has_gpu_device_or_warn());
 #endif
 
 		VoxelEngine::get_singleton().push_async_task(nm_task);
