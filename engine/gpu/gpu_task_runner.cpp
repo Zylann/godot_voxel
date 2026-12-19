@@ -4,6 +4,7 @@
 #include "../../util/godot/classes/rd_sampler_state.h"
 #include "../../util/godot/classes/rendering_device.h"
 #include "../../util/godot/classes/rendering_server.h"
+#include "../../util/godot/core/callable_mp.h"
 #include "../../util/math/funcs.h"
 #include "../../util/memory/memory.h"
 #include "../../util/profiling.h"
@@ -11,6 +12,54 @@
 #include "../../shaders/shaders.h"
 
 namespace zylann::voxel {
+
+namespace {
+
+// Results of asynchronous downloads. Only accessed from the thread owning the RenderingDevice, which is where Godot
+// invokes download callbacks (during `sync`).
+thread_local StdVector<PackedByteArray> tls_downloads;
+
+void on_download_completed(PackedByteArray data, int64_t slot) {
+	ZN_ASSERT_RETURN(slot >= 0 && static_cast<size_t>(slot) < tls_downloads.size());
+	tls_downloads[slot] = data;
+}
+
+} // namespace
+
+unsigned int GPUTaskContext::request_buffer_download(
+		RID buffer_rid,
+		unsigned int offset_bytes,
+		unsigned int size_bytes
+) {
+	const unsigned int slot = tls_downloads.size();
+	tls_downloads.push_back(PackedByteArray());
+	const Error err = rendering_device.buffer_get_data_async(
+			buffer_rid, callable_mp_static(&on_download_completed).bind(slot), offset_bytes, size_bytes
+	);
+	ZN_ASSERT(err == OK);
+	return slot;
+}
+
+unsigned int GPUTaskContext::request_texture_download(RID texture_rid, unsigned int layer) {
+	const unsigned int slot = tls_downloads.size();
+	tls_downloads.push_back(PackedByteArray());
+	const Error err = rendering_device.texture_get_data_async(
+			texture_rid, layer, callable_mp_static(&on_download_completed).bind(slot)
+	);
+	ZN_ASSERT(err == OK);
+	return slot;
+}
+
+PackedByteArray GPUTaskContext::take_downloaded_data(unsigned int slot) {
+	ZN_ASSERT_RETURN_V(slot < tls_downloads.size(), PackedByteArray());
+	PackedByteArray data = tls_downloads[slot];
+	tls_downloads[slot] = PackedByteArray();
+	return data;
+}
+
+void GPUTaskContext::clear_downloads() {
+	tls_downloads.clear();
+}
 
 GPUTaskRunner::GPUTaskRunner() {}
 
@@ -122,7 +171,7 @@ void GPUTaskRunner::thread_func() {
 	StdVector<IGPUTask *> tasks;
 
 	// We use a common output buffer for tasks that need to download results back to the CPU,
-	// because a single call to `buffer_get_data` is cheaper than multiple ones, due to Godot's API being synchronous.
+	// because a single download is cheaper than multiple ones.
 	RID shared_output_storage_buffer_rid;
 	unsigned int shared_output_storage_buffer_capacity = 0;
 	struct SBRange {
@@ -196,6 +245,18 @@ void GPUTaskRunner::thread_func() {
 				task->prepare(ctx);
 			}
 
+			// Request the shared output download now, so it completes as part of the sync below instead of requiring
+			// another round trip to the device.
+			unsigned int shared_output_download_slot = 0;
+			const bool download_shared_output =
+					required_shared_output_buffer_size > 0 && shared_output_storage_buffer_rid.is_valid();
+			if (download_shared_output) {
+				ZN_PROFILE_SCOPE_NAMED("Request shared output buffer download");
+				shared_output_download_slot = ctx.request_buffer_download(
+						shared_output_storage_buffer_rid, 0, required_shared_output_buffer_size
+				);
+			}
+
 			// Submit work and wait for completion
 			{
 				ZN_PROFILE_SCOPE_NAMED("RD Submit");
@@ -206,13 +267,12 @@ void GPUTaskRunner::thread_func() {
 				ctx.rendering_device.sync();
 			}
 
-			// Download data from shared buffer
-			if (required_shared_output_buffer_size > 0 && shared_output_storage_buffer_rid.is_valid()) {
-				ZN_PROFILE_SCOPE_NAMED("Download shared output buffer");
-				// Unfortunately we can't re-use memory for that buffer, Godot will always want to allocate it using
-				// malloc. That buffer can be a few megabytes long...
-				ctx.downloaded_shared_output_data = ctx.rendering_device.buffer_get_data(
-						shared_output_storage_buffer_rid, 0, required_shared_output_buffer_size
+			// Data downloaded from shared buffer
+			if (download_shared_output) {
+				ctx.downloaded_shared_output_data = ctx.take_downloaded_data(shared_output_download_slot);
+				ZN_ASSERT(
+						ctx.downloaded_shared_output_data.size() ==
+						static_cast<int64_t>(required_shared_output_buffer_size)
 				);
 			}
 
@@ -231,6 +291,7 @@ void GPUTaskRunner::thread_func() {
 			}
 
 			ctx.downloaded_shared_output_data = PackedByteArray();
+			GPUTaskContext::clear_downloads();
 		}
 
 		tasks.clear();
