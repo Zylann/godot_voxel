@@ -20,6 +20,7 @@
 #include "voxel/test_octree.h"
 #include "voxel/test_raycast.h"
 #include "voxel/test_region_file.h"
+#include "voxel/test_simple_generators.h"
 #include "voxel/test_storage_funcs.h"
 #include "voxel/test_voxel_buffer.h"
 #include "voxel/test_voxel_data_map.h"
@@ -27,6 +28,12 @@
 #include "voxel/test_voxel_instancer.h"
 #include "voxel/test_voxel_mesher_blocky.h"
 #include "voxel/test_voxel_mesher_cubes.h"
+#ifdef VOXEL_ENABLE_VOX
+#include "voxel/test_vox_data.h"
+#endif
+#ifdef VOXEL_ENABLE_MODIFIERS
+#include "voxel/test_modifiers.h"
+#endif
 
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
 #include "voxel/test_transvoxel.h"
@@ -138,6 +145,14 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_flat_map);
 	VOXEL_TEST(test_expression_parser);
 	VOXEL_TEST(test_voxel_mesher_cubes);
+	VOXEL_TEST(test_voxel_mesher_cubes_palette_ignores_out_of_range_16bit_values);
+	VOXEL_TEST(test_generator_heightmap_deep_blocks_are_matter);
+#ifdef VOXEL_ENABLE_VOX
+	VOXEL_TEST(test_vox_data_rejects_invalid_sizes);
+#endif
+#ifdef VOXEL_ENABLE_MODIFIERS
+	VOXEL_TEST(test_modifier_stack_covers_unaligned_aabb);
+#endif
 	VOXEL_TEST(test_voxel_blocky_mesh_model_generated_tangents);
 	VOXEL_TEST(test_threaded_task_runner_misc);
 	VOXEL_TEST(test_threaded_task_runner_debug_names);

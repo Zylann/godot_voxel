@@ -64,7 +64,12 @@ protected:
 		}
 		if (origin.y + (bs.y << lod) < get_height_start()) {
 			// The top of the block is below the lowest ground can go
-			out_buffer.clear_channel(params.channel, use_sdf ? 0 : params.matter_type);
+			if (use_sdf) {
+				// Fill with a negative distance (matter). A raw 0 would be the isosurface, which is treated as outside.
+				out_buffer.clear_channel_f(params.channel, -100.0);
+			} else {
+				out_buffer.clear_channel(params.channel, params.matter_type);
+			}
 			Result result;
 			result.max_lod_hint = true;
 			return result;

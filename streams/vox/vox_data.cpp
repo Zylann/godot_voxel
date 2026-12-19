@@ -244,17 +244,22 @@ Error Data::_load_from_file(String fpath) {
 			size.x = f.get_32();
 			size.y = f.get_32();
 			size.z = f.get_32();
-			ERR_FAIL_COND_V(size.x > 256, ERR_PARSE_ERROR);
-			ERR_FAIL_COND_V(size.y > 256, ERR_PARSE_ERROR);
-			ERR_FAIL_COND_V(size.z > 256, ERR_PARSE_ERROR);
+			// Values are read as unsigned 32-bit, so large values become negative here and must be rejected too
+			ERR_FAIL_COND_V(size.x < 1 || size.x > 256, ERR_PARSE_ERROR);
+			ERR_FAIL_COND_V(size.y < 1 || size.y > 256, ERR_PARSE_ERROR);
+			ERR_FAIL_COND_V(size.z < 1 || size.z > 256, ERR_PARSE_ERROR);
 			last_size = magica_to_opengl(size);
 
 		} else if (strcmp(chunk_id, "XYZI") == 0) {
 			UniquePtr<Model> model = make_unique_instance<Model>();
-			model->color_indexes.resize(last_size.x * last_size.y * last_size.z, 0);
+			// Sizes are validated when SIZE is read (1 to 256 per axis), or zero if there was no SIZE chunk
+			const uint64_t volume = Vector3iUtil::get_volume_u64(last_size);
+			model->color_indexes.resize(volume, 0);
 			model->size = last_size;
 
 			const uint32_t num_voxels = f.get_32();
+			// Each voxel can only be set once in a valid file
+			ERR_FAIL_COND_V(num_voxels > volume, ERR_PARSE_ERROR);
 
 			for (uint32_t i = 0; i < num_voxels; ++i) {
 				Vector3i pos;
@@ -262,6 +267,8 @@ Error Data::_load_from_file(String fpath) {
 				pos.y = f.get_8();
 				pos.z = f.get_8();
 				const uint32_t c = f.get_8();
+				// Truncated file
+				ERR_FAIL_COND_V(f.eof_reached(), ERR_PARSE_ERROR);
 				pos = magica_to_opengl(pos);
 				ERR_FAIL_COND_V(pos.x >= model->size.x || pos.x < 0, ERR_PARSE_ERROR);
 				ERR_FAIL_COND_V(pos.y >= model->size.y || pos.y < 0, ERR_PARSE_ERROR);
