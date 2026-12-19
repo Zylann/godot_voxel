@@ -272,17 +272,13 @@ void VoxelLodTerrain::set_material(Ref<Material> p_material) {
 
 	} else {
 		// The material isn't ShaderMaterial, fallback. Will probably not work correctly with transition meshes
-		for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
-			VoxelMeshMap<VoxelMeshBlockVLT> &map = _mesh_maps_per_lod[lod_index];
-
-			map.for_each_block([&p_material](VoxelMeshBlockVLT &block) { //
-				if (!block.has_mesh()) {
-					// No visuals loaded (collision only?)
-					return;
-				}
-				block.set_material_override(p_material);
-			});
-		}
+		for_each_mesh_block([&p_material](VoxelMeshBlockVLT &block) { //
+			if (!block.has_mesh()) {
+				// No visuals loaded (collision only?)
+				return;
+			}
+			block.set_material_override(p_material);
+		});
 	}
 }
 
@@ -337,30 +333,24 @@ Ref<VoxelGenerator> VoxelLodTerrain::get_generator() const {
 
 void VoxelLodTerrain::_on_gi_mode_changed() {
 	const GeometryInstance3D::GIMode gi_mode = get_gi_mode();
-	for (unsigned int lod_index = 0; lod_index < _update_data->state.lods.size(); ++lod_index) {
-		_mesh_maps_per_lod[lod_index].for_each_block([gi_mode](VoxelMeshBlockVLT &block) { //
-			block.set_gi_mode(gi_mode);
-		});
-	}
+	for_each_mesh_block([gi_mode](VoxelMeshBlockVLT &block) { //
+		block.set_gi_mode(gi_mode);
+	});
 }
 
 void VoxelLodTerrain::_on_shadow_casting_changed() {
 	const RenderingServerEnums::ShadowCastingSetting mode =
 			RenderingServerEnums::ShadowCastingSetting(get_shadow_casting());
-	for (unsigned int lod_index = 0; lod_index < _update_data->state.lods.size(); ++lod_index) {
-		_mesh_maps_per_lod[lod_index].for_each_block([mode](VoxelMeshBlockVLT &block) { //
-			block.set_shadow_casting(mode);
-		});
-	}
+	for_each_mesh_block([mode](VoxelMeshBlockVLT &block) { //
+		block.set_shadow_casting(mode);
+	});
 }
 
 void VoxelLodTerrain::_on_render_layers_mask_changed() {
 	const int mask = get_render_layers_mask();
-	for (unsigned int lod_index = 0; lod_index < _update_data->state.lods.size(); ++lod_index) {
-		_mesh_maps_per_lod[lod_index].for_each_block([mask](VoxelMeshBlockVLT &block) { //
-			block.set_render_layers_mask(mask);
-		});
-	}
+	for_each_mesh_block([mask](VoxelMeshBlockVLT &block) { //
+		block.set_render_layers_mask(mask);
+	});
 }
 
 void VoxelLodTerrain::update_shader_material_pool_template() {
@@ -968,51 +958,36 @@ int VoxelLodTerrain::get_collision_lod_count() const {
 }
 
 void VoxelLodTerrain::set_collision_layer(int layer) {
-	const unsigned int lod_count = get_lod_count();
-
-	_collision_layer = layer;
-	for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
-		VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-		mesh_map.for_each_block([layer](VoxelMeshBlockVLT &block) { //
-			block.set_collision_layer(layer);
-		});
-	}
+	_collision_settings.layer = layer;
+	for_each_mesh_block([layer](VoxelMeshBlockVLT &block) { //
+		block.set_collision_layer(layer);
+	});
 }
 
 int VoxelLodTerrain::get_collision_layer() const {
-	return _collision_layer;
+	return _collision_settings.layer;
 }
 
 void VoxelLodTerrain::set_collision_mask(int mask) {
-	const unsigned int lod_count = get_lod_count();
-
-	_collision_mask = mask;
-	for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
-		VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-		mesh_map.for_each_block([mask](VoxelMeshBlockVLT &block) { //
-			block.set_collision_mask(mask);
-		});
-	}
+	_collision_settings.mask = mask;
+	for_each_mesh_block([mask](VoxelMeshBlockVLT &block) { //
+		block.set_collision_mask(mask);
+	});
 }
 
 int VoxelLodTerrain::get_collision_mask() const {
-	return _collision_mask;
+	return _collision_settings.mask;
 }
 
 void VoxelLodTerrain::set_collision_margin(float margin) {
-	const unsigned int lod_count = get_lod_count();
-
-	_collision_margin = margin;
-	for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
-		VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-		mesh_map.for_each_block([margin](VoxelMeshBlockVLT &block) { //
-			block.set_collision_margin(margin);
-		});
-	}
+	_collision_settings.margin = margin;
+	for_each_mesh_block([margin](VoxelMeshBlockVLT &block) { //
+		block.set_collision_margin(margin);
+	});
 }
 
 float VoxelLodTerrain::get_collision_margin() const {
-	return _collision_margin;
+	return _collision_settings.margin;
 }
 
 int VoxelLodTerrain::get_data_block_region_extent() const {
@@ -1089,13 +1064,9 @@ void VoxelLodTerrain::_notification(int p_what) {
 
 		case NOTIFICATION_ENTER_WORLD: {
 			World3D *world = *get_world_3d();
-			VoxelLodTerrainUpdateData::State &state = _update_data->state;
-			for (unsigned int lod_index = 0; lod_index < state.lods.size(); ++lod_index) {
-				VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-				mesh_map.for_each_block([world](VoxelMeshBlockVLT &block) { //
-					block.set_world(world);
-				});
-			}
+			for_each_mesh_block([world](VoxelMeshBlockVLT &block) { //
+				block.set_world(world);
+			});
 #ifdef TOOLS_ENABLED
 			if (debug_is_draw_enabled()) {
 				_debug_renderer.set_world(is_visible_in_tree() ? world : nullptr);
@@ -1106,13 +1077,9 @@ void VoxelLodTerrain::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_EXIT_WORLD: {
-			VoxelLodTerrainUpdateData::State &state = _update_data->state;
-			for (unsigned int lod_index = 0; lod_index < state.lods.size(); ++lod_index) {
-				VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-				mesh_map.for_each_block([](VoxelMeshBlockVLT &block) { //
-					block.set_world(nullptr);
-				});
-			}
+			for_each_mesh_block([](VoxelMeshBlockVLT &block) { //
+				block.set_world(nullptr);
+			});
 #ifdef TOOLS_ENABLED
 			_debug_renderer.set_world(nullptr);
 #endif
@@ -1120,14 +1087,10 @@ void VoxelLodTerrain::_notification(int p_what) {
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			const bool visible = is_visible();
-			VoxelLodTerrainUpdateData::State &state = _update_data->state;
 
-			for (unsigned int lod_index = 0; lod_index < state.lods.size(); ++lod_index) {
-				VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-				mesh_map.for_each_block([visible](VoxelMeshBlockVLT &block) { //
-					block.set_parent_visible(visible);
-				});
-			}
+			for_each_mesh_block([visible](VoxelMeshBlockVLT &block) { //
+				block.set_parent_visible(visible);
+			});
 
 #ifdef TOOLS_ENABLED
 			if (debug_is_draw_enabled()) {
@@ -1148,14 +1111,9 @@ void VoxelLodTerrain::_notification(int p_what) {
 				return;
 			}
 
-			VoxelLodTerrainUpdateData::State &state = _update_data->state;
-
-			for (unsigned int lod_index = 0; lod_index < state.lods.size(); ++lod_index) {
-				VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-				mesh_map.for_each_block([&transform](VoxelMeshBlockVLT &block) { //
-					block.set_parent_transform(transform);
-				});
-			}
+			for_each_mesh_block([&transform](VoxelMeshBlockVLT &block) { //
+				block.set_parent_transform(transform);
+			});
 
 			for (FadingOutMesh &item : _fading_out_meshes) {
 				item.mesh_instance.set_transform(transform * Transform3D(Basis(), item.local_position));
@@ -1767,14 +1725,7 @@ inline void set_block_collision_shape(
 		Ref<Shape3D> shape,
 		const uint64_t now
 ) {
-	set_mesh_block_collision_shape(
-			block,
-			shape,
-			terrain,
-			{ terrain.get_collision_margin(),
-			  static_cast<uint32_t>(terrain.get_collision_layer()),
-			  static_cast<uint32_t>(terrain.get_collision_mask()) }
-	);
+	set_mesh_block_collision_shape(block, shape, terrain, terrain.get_mesh_block_collision_settings());
 	block.last_collider_update_time = now;
 	block.deferred_collider_data.reset();
 }
@@ -1924,13 +1875,7 @@ void VoxelLodTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 
 		if (_instancer != nullptr && first_mesh_load && ob.surfaces.surfaces.size() > 0) {
 			// We would have to know if specific voxels got edited, or different from the generator
-			_instancer->on_mesh_block_enter(
-					ob.position,
-					ob.lod,
-					ob.surfaces.surfaces[0].arrays,
-					ob.surfaces.collision_surface.submesh_vertex_end,
-					ob.surfaces.collision_surface.submesh_index_end
-			);
+			notify_instancer_mesh_block_enter(*_instancer, ob);
 		}
 #endif
 
@@ -2691,12 +2636,9 @@ void VoxelLodTerrain::set_lod_fade_duration(float seconds) {
 		// Make sure all mesh blocks have a material with no fading. Otherwise, if they previously faded out and fading
 		// is turned off later, they will not be visible when shown again since the shader might still receive faded out
 		// parameters, while fading logic won't run.
-		for (unsigned int lod_index = 0; lod_index < _mesh_maps_per_lod.size(); ++lod_index) {
-			VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map = _mesh_maps_per_lod[lod_index];
-			mesh_map.for_each_block([](VoxelMeshBlockVLT &mesh_block) { //
-				mesh_block.clear_fading();
-			});
-		}
+		for_each_mesh_block([](VoxelMeshBlockVLT &mesh_block) { //
+			mesh_block.clear_fading();
+		});
 	}
 }
 
@@ -3266,11 +3208,9 @@ void VoxelLodTerrain::debug_set_draw_shadow_occluders(bool enable) {
 	}
 	_debug_draw_shadow_occluders = enable;
 	const RenderingServerEnums::ShadowCastingSetting mode = get_shadow_occluder_mode(enable);
-	for (VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map : _mesh_maps_per_lod) {
-		mesh_map.for_each_block([mode](VoxelMeshBlockVLT &block) { //
-			block.set_shadow_occluder_mode(mode);
-		});
-	}
+	for_each_mesh_block([mode](VoxelMeshBlockVLT &block) { //
+		block.set_shadow_occluder_mode(mode);
+	});
 #endif
 }
 

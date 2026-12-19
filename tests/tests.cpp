@@ -223,6 +223,8 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_lod_terrain_collisions_disabled);
 	VOXEL_TEST(test_voxel_terrain_blocky_shadow_occluder);
 	VOXEL_TEST(test_voxel_lod_terrain_blocky_shadow_occluder);
+	VOXEL_TEST(test_voxel_terrain_collision_settings);
+	VOXEL_TEST(test_voxel_lod_terrain_collision_settings);
 #endif
 
 	print_line("------------ Voxel tests end -------------");

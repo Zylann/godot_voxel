@@ -83,6 +83,10 @@ public:
 	void set_collision_layer(int layer);
 	void set_collision_mask(int mask);
 	void set_collision_margin(float margin);
+	// These return 0 when there is no collision shape
+	uint32_t get_collision_layer() const;
+	uint32_t get_collision_mask() const;
+	float get_collision_margin() const;
 	void drop_collision();
 	// TODO Collision layer and mask
 
@@ -114,6 +118,13 @@ protected:
 	bool _parent_visible = true;
 };
 
+// Collision settings a terrain applies to all its mesh blocks.
+struct MeshBlockCollisionSettings {
+	float margin;
+	uint32_t layer;
+	uint32_t mask;
+};
+
 // Snapshot of a mesh block's state. Internal, used by tests and debugging.
 struct VoxelMeshBlockInfo {
 	bool exists = false;
@@ -122,6 +133,9 @@ struct VoxelMeshBlockInfo {
 	bool visible = false;
 	bool has_collision_shape = false;
 	bool collision_enabled = false;
+	uint32_t collision_layer = 0;
+	uint32_t collision_mask = 0;
+	float collision_margin = 0.f;
 };
 
 inline VoxelMeshBlockInfo get_mesh_block_info(const VoxelMeshBlock *block) {
@@ -133,6 +147,9 @@ inline VoxelMeshBlockInfo get_mesh_block_info(const VoxelMeshBlock *block) {
 		info.visible = block->is_visible();
 		info.has_collision_shape = block->has_collision_shape();
 		info.collision_enabled = block->is_collision_enabled();
+		info.collision_layer = block->get_collision_layer();
+		info.collision_mask = block->get_collision_mask();
+		info.collision_margin = block->get_collision_margin();
 	}
 	return info;
 }
