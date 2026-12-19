@@ -98,7 +98,7 @@ void request_block_generate(
 			data_block_size,
 			shared_viewers_data,
 			volume_transform,
-			settings.lod_distance
+			settings.get_octree_split_distance()
 	);
 
 	IThreadedTask *task = stream_dependency->generator->create_block_task(params);
@@ -149,7 +149,7 @@ void request_block_load(
 				data_block_size,
 				shared_viewers_data,
 				volume_transform,
-				settings.lod_distance
+				settings.get_octree_split_distance()
 		);
 
 		const bool request_instances = false;
@@ -383,7 +383,7 @@ void send_mesh_requests(
 					mesh_block_size,
 					shared_viewers_data,
 					volume_transform,
-					settings.lod_distance
+					settings.get_octree_split_distance()
 			);
 
 			task_scheduler.push_main_task(task);
@@ -648,6 +648,11 @@ void VoxelLodTerrainUpdateTask::flush_pending_lod_edits(
 
 		state.edit_notifications.edited_blocks_lod0.clear();
 		state.edit_notifications.edited_voxel_areas_lod0.clear();
+	}
+
+	if (tls_modified_voxel_areas_lod0.size() > 0) {
+		// Edits can add refined areas
+		state.octree_streaming.refinement_mask_dirty = true;
 	}
 
 	// Update all data LODs
