@@ -628,7 +628,7 @@ VoxelStreamSQLite::ConnectionResult VoxelStreamSQLite::get_connection() {
 		MutexLock mlock(_connection_mutex);
 
 		if (_globalized_connection_path.empty()) {
-			ZN_PRINT_WARNING_ONCE("The database path hasn't been set.")
+			ZN_PRINT_WARNING_ONCE("The database path hasn't been set.");
 			return { nullptr, ConnectionResult::NOT_CONFIGURED };
 		}
 		if (_connection_pool.size() != 0) {
@@ -642,7 +642,7 @@ VoxelStreamSQLite::ConnectionResult VoxelStreamSQLite::get_connection() {
 	}
 
 	if (fpath.empty()) {
-		ZN_PRINT_WARNING_ONCE("The database path hasn't been set.")
+		ZN_PRINT_WARNING_ONCE("The database path hasn't been set.");
 		return { nullptr, ConnectionResult::NOT_CONFIGURED };
 	}
 	sqlite::Connection *con = new sqlite::Connection();

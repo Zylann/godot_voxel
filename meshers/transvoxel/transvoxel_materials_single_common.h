@@ -66,14 +66,10 @@ VoxelMaterialIndices get_material_indices_from_vb(
 		} break;
 
 		case VoxelBuffer::DEPTH_16_BIT: {
-			static bool s_once = false;
-			if (!s_once) {
-				s_once = true;
-				ZN_PRINT_WARNING(
-						"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
-						"it was passed 16-bit. Data will be converted on the fly, with a performance cost."
-				);
-			}
+			ZN_PRINT_WARNING_ONCE(
+					"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
+					"it was passed 16-bit. Data will be converted on the fly, with a performance cost."
+			);
 
 			Span<const uint16_t> data_u16;
 			ZN_ASSERT(voxels.get_channel_data_read_only(channel, data_u16) == true);
@@ -87,27 +83,19 @@ VoxelMaterialIndices get_material_indices_from_vb(
 		} break;
 
 		case VoxelBuffer::DEPTH_32_BIT: {
-			static bool s_once = false;
-			if (!s_once) {
-				s_once = true;
-				ZN_PRINT_WARNING(
-						"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
-						"it was passed 32-bit. This is not supported."
-				);
-			}
+			ZN_PRINT_WARNING_ONCE(
+					"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
+					"it was passed 32-bit. This is not supported."
+			);
 			data.is_uniform = true;
 			data.uniform_value = 0;
 		} break;
 
 		case VoxelBuffer::DEPTH_64_BIT: {
-			static bool s_once = false;
-			if (!s_once) {
-				s_once = true;
-				ZN_PRINT_WARNING(
-						"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
-						"it was passed 64-bit. This is not supported."
-				);
-			}
+			ZN_PRINT_WARNING_ONCE(
+					"Transvoxel: the Single texturing mode expects 8-bit indices in voxel data, but "
+					"it was passed 64-bit. This is not supported."
+			);
 			data.is_uniform = true;
 			data.uniform_value = 0;
 		} break;
