@@ -1586,8 +1586,8 @@ void VoxelTerrain::process_viewer_data_box_change(
 				auto loading_block_it = _loading_blocks.find(bpos);
 				if (loading_block_it == _loading_blocks.end()) {
 					ZN_PRINT_VERBOSE("Request to unview a loading block that was never requested");
-					// Not expected, but fine I guess
-					return;
+					// Not expected, but fine I guess. Skip only this block: the rest of the viewer update must run.
+					continue;
 				}
 
 				LoadingBlock &loading_block = loading_block_it->second;

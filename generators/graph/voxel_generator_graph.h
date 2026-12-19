@@ -289,6 +289,15 @@ private:
 	};
 
 	static Cache &get_tls_cache();
+
+	// Evaluates the whole graph at the given positions, using the provided runtime. Results are in the current thread's
+	// cache state.
+	static void generate_set_with_runtime(
+			const Runtime &runtime,
+			Span<const float> in_x,
+			Span<const float> in_y,
+			Span<const float> in_z
+	);
 };
 
 } // namespace zylann::voxel

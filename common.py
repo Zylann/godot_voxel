@@ -202,6 +202,7 @@ def get_sources(env, is_editor_build):
             "tests/voxel/test_voxel_instancer.cpp",
             "tests/voxel/test_voxel_mesher_blocky.cpp",
             "tests/voxel/test_voxel_mesher_cubes.cpp",
+            "tests/voxel/test_simple_generators.cpp",
         ]
 
     if smoosh_meshing_enabled:
@@ -235,6 +236,8 @@ def get_sources(env, is_editor_build):
             "modifiers/*.cpp",
             "modifiers/godot/*.cpp",
         ]
+        if tests_enabled:
+            sources += ["tests/voxel/test_modifiers.cpp"]
     
     if sqlite_enabled:
         env.Append(CPPDEFINES={"VOXEL_ENABLE_SQLITE": 1})
@@ -297,6 +300,9 @@ def get_sources(env, is_editor_build):
         env.Append(CPPDEFINES={"VOXEL_ENABLE_VOX": 1})
 
         sources += ["streams/vox/*.cpp"]
+
+        if tests_enabled:
+            sources += ["tests/voxel/test_vox_data.cpp"]
 
         if is_editor_build:
             sources += ["editor/vox/*.cpp"]

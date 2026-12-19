@@ -1,4 +1,5 @@
 #include "test_voxel_mesher_cubes.h"
+#include "../../meshers/cubes/voxel_color_palette.h"
 #include "../../meshers/cubes/voxel_mesher_cubes.h"
 #include "../../storage/voxel_buffer.h"
 #include "../../util/testing/test_macros.h"
@@ -49,6 +50,49 @@ void test_voxel_mesher_cubes() {
 	// The transparent cube has less vertices because one of its faces overlaps with a neighbor solid face,
 	// so it is culled
 	ZN_TEST_ASSERT(surface1_vertices_count == 20);
+}
+
+void test_voxel_mesher_cubes_palette_ignores_out_of_range_16bit_values() {
+	Ref<VoxelColorPalette> palette;
+	palette.instantiate();
+	palette->set_color(1, Color(1, 0, 0, 1));
+
+	const VoxelMesherCubes::ColorMode modes[] = { VoxelMesherCubes::COLOR_MESHER_PALETTE,
+												  VoxelMesherCubes::COLOR_SHADER_PALETTE };
+
+	for (const VoxelMesherCubes::ColorMode mode : modes) {
+		Ref<VoxelMesherCubes> mesher;
+		mesher.instantiate();
+		mesher->set_color_mode(mode);
+		mesher->set_palette(palette);
+
+		struct L {
+			static unsigned int count_vertices(VoxelMesherCubes &mesher, uint64_t value) {
+				VoxelBuffer vb(VoxelBuffer::ALLOCATOR_DEFAULT);
+				vb.create(8, 8, 8);
+				vb.set_channel_depth(VoxelBuffer::CHANNEL_COLOR, VoxelBuffer::DEPTH_16_BIT);
+				vb.set_voxel(value, Vector3i(4, 4, 4), VoxelBuffer::CHANNEL_COLOR);
+
+				VoxelMesher::Input input{ vb, nullptr, Vector3i(), 0, false };
+				VoxelMesher::Output output;
+				mesher.build(output, input);
+
+				unsigned int count = 0;
+				for (const VoxelMesher::Output::Surface &surface : output.surfaces) {
+					if (surface.arrays.size() > Mesh::ARRAY_VERTEX) {
+						const PackedVector3Array vertices = surface.arrays[Mesh::ARRAY_VERTEX];
+						count += vertices.size();
+					}
+				}
+				return count;
+			}
+		};
+
+		// Index 1 is in the palette
+		ZN_TEST_ASSERT(L::count_vertices(**mesher, 1) > 0);
+		// 257 used to alias to index 1
+		ZN_TEST_ASSERT(L::count_vertices(**mesher, 257) == 0);
+	}
 }
 
 } // namespace zylann::voxel::tests
