@@ -736,11 +736,7 @@ void VoxelGraphEditor::remove_connection(
 	_undo_redo->commit_action();
 }
 
-#if defined(ZN_GODOT)
 void VoxelGraphEditor::_on_graph_edit_delete_nodes_request(TypedArray<StringName> node_names) {
-#elif defined(ZN_GODOT_EXTENSION)
-void VoxelGraphEditor::_on_graph_edit_delete_nodes_request(Array node_names) {
-#endif
 	// The `node_names` argument is the result of Godot issue #61112. While it is less convenient than just getting
 	// the nodes themselves, it also has the downside of being always empty if you choose to not show "close" buttons
 	// on every graph node corner, even if you have nodes selected. That behavior was even documented. Go figure.
