@@ -233,7 +233,7 @@ public:
 	inline uint64_t get_voxel(const Vector3i pos, unsigned int channel_index) const {
 		return get_voxel(pos.x, pos.y, pos.z, channel_index);
 	}
-	inline void set_voxel(int value, const Vector3i pos, unsigned int channel_index) {
+	inline void set_voxel(uint64_t value, const Vector3i pos, unsigned int channel_index) {
 		set_voxel(value, pos.x, pos.y, pos.z, channel_index);
 	}
 
