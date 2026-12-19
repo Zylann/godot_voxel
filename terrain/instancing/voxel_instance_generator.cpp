@@ -9,6 +9,7 @@
 #include "../../util/godot/core/packed_arrays.h"
 #include "../../util/godot/core/random_pcg.h"
 #include "../../util/godot/core/string.h"
+#include "../../util/hash_funcs.h"
 #include "../../util/math/conv.h"
 #include "../../util/math/triangle.h"
 #include "../../util/math/vector4f.h"
@@ -993,11 +994,13 @@ void VoxelInstanceGenerator::generate_transforms(
 	Vector3f global_up(0.f, 1.f, 0.f);
 
 	// Using different number generators so changing parameters affecting one doesn't affect the other
-	const uint64_t seed = block_pos_hash + layer_id;
+	// Each stream gets its own seed. Seeds are hashed rather than added, so that one layer's second stream doesn't
+	// match the next layer's first stream.
+	const uint32_t layer_seed = hash_murmur3_one_32(static_cast<uint32_t>(layer_id), block_pos_hash);
 	RandomPCG pcg0;
-	pcg0.seed(seed);
+	pcg0.seed(hash_fmix32(hash_murmur3_one_32(0, layer_seed)));
 	RandomPCG pcg1;
-	pcg1.seed(seed + 1);
+	pcg1.seed(hash_fmix32(hash_murmur3_one_32(1, layer_seed)));
 
 	out_transforms.clear();
 
