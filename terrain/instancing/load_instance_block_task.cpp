@@ -62,6 +62,10 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 
 	StdVector<Layer> layers;
 
+	// Octants that were saved with no instances at all. They apply to every layer, including layers that are only seen
+	// later (in another octant, or only from the generator), so they are applied once all octants are read.
+	uint8_t empty_octants_mask = 0;
+
 	// Try loading saved blocks
 	if (_stream.is_valid()) {
 		ZN_PROFILE_SCOPE();
@@ -140,17 +144,11 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 			if (query.result == VoxelStream::RESULT_BLOCK_FOUND) {
 				if (query.data == nullptr) {
 					// There must be no instances here at all, they were edited out
-
 					if (query_count > 1) {
-						for (Layer &layer : layers) {
-							layer.edited_mask |= (1 << octant_index);
-						}
+						empty_octants_mask |= (1 << octant_index);
 					} else {
-						for (Layer &layer : layers) {
-							layer.edited_mask = 0xff;
-						}
+						empty_octants_mask = 0xff;
 					}
-
 					continue;
 				}
 
@@ -197,6 +195,10 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 				}
 			}
 		}
+
+		for (Layer &layer : layers) {
+			layer.edited_mask |= empty_octants_mask;
+		}
 	}
 
 	// Generate the rest
@@ -219,7 +221,11 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 							return layer.id == layer_id;
 						})) {
 						layer_index = layers.size();
-						layers.push_back(Layer());
+						Layer new_layer;
+						new_layer.id = layer_id;
+						// Octants saved as empty were edited for this layer too
+						new_layer.edited_mask = empty_octants_mask;
+						layers.push_back(new_layer);
 					}
 
 					Layer &layer = layers[layer_index];
@@ -249,9 +255,14 @@ void LoadInstanceChunkTask::run(ThreadedTaskContext &ctx) {
 						task->output_queue = _output_queue;
 
 						task_scheduler.push_main_task(task);
+
+					} else if (layer.transforms.size() > 0 || layer.edited_mask != 0) {
+						// No surface to generate on, but what was loaded must still be posted
+						continue;
 					}
 
-					// We delegated the rest of loading to another task so we remove it from our list.
+					// We delegated the rest of loading to another task (or there was nothing for this layer), so we
+					// remove it from our list.
 					layers[layer_index] = std::move(layers.back());
 					layers.pop_back();
 				}
