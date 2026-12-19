@@ -8,7 +8,9 @@
 #include "../../util/string/format.h"
 #include "../../util/tasks/threaded_task_runner.h"
 #include "../../util/testing/test_macros.h"
+#include "../../util/thread/spatial_lock_2d.h"
 #include "../../util/thread/spatial_lock_3d.h"
+#include <atomic>
 
 // #define VOXEL_TEST_TASK_POSTPONING_DUMP_EVENTS
 #ifdef VOXEL_TEST_TASK_POSTPONING_DUMP_EVENTS
@@ -64,6 +66,65 @@ void test_spatial_lock_misc() {
 	const BoxBounds3i box3 = BoxBounds3i::from_position(Vector3i(0, 0, 0));
 	ZN_TEST_ASSERT(spatial_lock.try_lock_write(box3) == true);
 	spatial_lock.unlock_write(box3);
+
+	ZN_TEST_ASSERT(spatial_lock.get_locked_boxes_count() == 0);
+}
+
+void test_spatial_lock_2d() {
+	// The 2D lock shares its implementation with the 3D one. Check the same rules hold with 2D boxes, and that the
+	// unlock-only scoped helpers release what `try_lock_*` took.
+	using voxel::SpatialLock2D;
+	SpatialLock2D spatial_lock;
+
+	const BoxBounds2i box1 = BoxBounds2i::from_min_max_included(Vector2i(-1, -1), Vector2i(1, 1));
+	ZN_TEST_ASSERT(spatial_lock.try_lock_read(box1) == true);
+
+	Thread thread;
+	thread.start(
+			[](void *userdata) {
+				SpatialLock2D &spatial_lock = *static_cast<SpatialLock2D *>(userdata);
+
+				// Overlapping read is allowed
+				const BoxBounds2i box2 = BoxBounds2i::from_min_max_included(Vector2i(0, 0), Vector2i(3, 4));
+				ZN_TEST_ASSERT(spatial_lock.try_lock_read(box2) == true);
+				{
+					SpatialLock2D::UnlockReadOnScopeExit srlock(spatial_lock, box2);
+				}
+
+				// Overlapping write is not
+				ZN_TEST_ASSERT(spatial_lock.try_lock_write(BoxBounds2i::from_position(Vector2i(0, 0))) == false);
+
+				// Distant write is
+				const BoxBounds2i box4 = BoxBounds2i::from_position(Vector2i(10, 0));
+				ZN_TEST_ASSERT(spatial_lock.try_lock_write(box4) == true);
+				{
+					SpatialLock2D::UnlockWriteOnScopeExit swlock(spatial_lock, box4);
+				}
+				ZN_TEST_ASSERT(spatial_lock.get_locked_boxes_count() == 1);
+			},
+			&spatial_lock
+	);
+	thread.wait_to_finish();
+
+	// A blocking write lock from another thread waits until the read lock is released
+	struct Context {
+		SpatialLock2D &lock;
+		std::atomic_bool acquired = false;
+	};
+	Context ctx{ spatial_lock };
+	thread.start(
+			[](void *userdata) {
+				Context &ctx = *static_cast<Context *>(userdata);
+				SpatialLock2D::Write wlock(ctx.lock, BoxBounds2i::from_position(Vector2i(0, 0)));
+				ctx.acquired = true;
+			},
+			&ctx
+	);
+	Thread::sleep_usec(20'000);
+	ZN_TEST_ASSERT(ctx.acquired == false);
+	spatial_lock.unlock_read(box1);
+	thread.wait_to_finish();
+	ZN_TEST_ASSERT(ctx.acquired == true);
 
 	ZN_TEST_ASSERT(spatial_lock.get_locked_boxes_count() == 0);
 }

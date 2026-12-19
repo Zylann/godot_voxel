@@ -4,6 +4,7 @@
 namespace zylann::tests {
 
 void test_spatial_lock_misc();
+void test_spatial_lock_2d();
 void test_spatial_lock_spam();
 void test_spatial_lock_dependent_map_chunks();
 

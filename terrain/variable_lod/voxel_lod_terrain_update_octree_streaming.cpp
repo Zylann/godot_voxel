@@ -430,30 +430,6 @@ bool check_block_mesh_updated(
 	return true;
 }
 
-VoxelLodTerrainUpdateData::MeshBlockState &insert_new(
-		StdUnorderedMap<Vector3i, VoxelLodTerrainUpdateData::MeshBlockState> &mesh_map,
-		Vector3i pos
-) {
-#ifdef DEBUG_ENABLED
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	static VoxelLodTerrainUpdateData::MeshBlockState s_default;
-	ERR_FAIL_COND_V(mesh_map.find(pos) != mesh_map.end(), s_default);
-#endif
-	// C++ standard says if the element is not present, it will be default-constructed.
-	// So here is how to insert a default, non-movable struct into an unordered_map.
-	// https://stackoverflow.com/questions/22229773/map-unordered-map-with-non-movable-default-constructible-value-type
-	VoxelLodTerrainUpdateData::MeshBlockState &block = mesh_map[pos];
-
-	// This approach doesn't compile, had to workaround with the writing [] operator.
-	/*
-	auto p = lod.mesh_map_state.map.emplace(pos, VoxelLodTerrainUpdateData::MeshBlockState());
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	CRASH_COND(p.second == false);
-	*/
-
-	return block;
-}
-
 bool check_block_loaded_and_meshed(
 		VoxelLodTerrainUpdateData::State &state,
 		const VoxelLodTerrainUpdateData::Settings &settings,
@@ -514,7 +490,7 @@ bool check_block_loaded_and_meshed(
 		// If this ever becomes a source of contention with the main thread's `apply_mesh_update`,
 		// we could defer additions to the end of octree fitting.
 		RWLockWrite wlock(lod.mesh_map_state.map_lock);
-		mesh_block = &insert_new(lod.mesh_map_state.map, p_mesh_block_pos);
+		mesh_block = &insert_new_mesh_block_state(lod.mesh_map_state.map, p_mesh_block_pos);
 		mesh_block->mesh_viewers.add();
 		mesh_block->collision_viewers.add();
 	} else {
