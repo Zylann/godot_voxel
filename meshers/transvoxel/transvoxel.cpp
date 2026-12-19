@@ -561,18 +561,17 @@ void build_regular_mesh(
 						// Physics3DServer requires Jolt to re-index it. This is not only a waste of time, but also,
 						// Jolt eliminates vertices at the same location or below a hardcoded threshold in the process.
 						// This in turn causes further issues, as degenerate or microscopic triangles cause the
-						// same errors, instead of just being ignored. So a workaround is to actively remove those
-						// triangles here, at the cost of extra CPU work.
+						// same errors, instead of just being ignored.
 						//
-						// Note, this workaround means there can be unused vertices in the final mesh.
-						// Another workaround could have been to alter the SDF to never have 0, but that would not
-						// cover the case of triangles that are too thin.
+						// Current state: triangles are NOT removed here, the code below is commented out and
+						// `effective_triangle_count` always equals `triangle_count`. Degenerate triangles are instead
+						// prevented by `edge_clamp_margin` (default 0.02), which keeps vertex interpolation away from
+						// cell corners (`t` is never 0 or 1), so vertices from a zero corner don't collapse together.
+						// With a margin of 0, degenerate triangles can come back.
 						//
-						// Profiling results, in average time per chunk (16^3).
+						// Profiling results when the removal below was enabled, in average time per chunk (16^3).
 						// With it: 75 us
 						// Without it: 65 us
-						// So fixing the 0.5% of meshes with at least 1 degenerate/superthin triangle isn't negligible
-						// unfortunately.
 						//
 						// About Jolt re-indexing meshes, see PR (abandoned?):
 						// https://github.com/godotengine/godot/pull/72868
@@ -1131,7 +1130,7 @@ Span<const T> get_or_decompress_channel(const VoxelBuffer &voxels, StdVector<T> 
 // Jolt physics really doesn't like degenerate meshes and throws errors, unlike GodotPhysics and Bullet. Entire meshes
 // can be like that because there could be a voxel buffer filled with > 0 SDF, except one which is zero, and since zero
 // is considered "inside", case 223 triggers and produces a bunch of vertices at the exact same position.
-// Fixed for now by eliminating triangles.
+// Fixed for now by clamping vertex interpolation away from cell corners (see `edge_clamp_margin`).
 //
 /*template <typename Sdf_T>
 Span<const Sdf_T> apply_zero_sdf_fix(Span<const Sdf_T> p_sdf_data) {

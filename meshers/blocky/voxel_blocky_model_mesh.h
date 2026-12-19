@@ -37,6 +37,24 @@ private:
 
 void rotate_mesh_arrays(Span<Vector3f> vertices, Span<Vector3f> normals, Span<float> tangents, const Basis3f &basis);
 
+namespace blocky {
+
+struct BakedModel;
+struct MaterialIndexer;
+
+// Bakes mesh surfaces given as arrays (in the layout of `Mesh::surface_get_arrays`) into `baked_data`.
+void bake_mesh_geometry(
+		const Span<const Array> surfaces,
+		const Span<const Ref<Material>> materials,
+		BakedModel &baked_data,
+		const bool bake_tangents,
+		MaterialIndexer &material_indexer,
+		const unsigned int ortho_rotation,
+		const float side_vertex_tolerance
+);
+
+} // namespace blocky
+
 } // namespace zylann::voxel
 
 #endif // VOXEL_BLOCKY_MODEL_MESH_H
