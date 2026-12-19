@@ -19,6 +19,7 @@
 #include "../../util/godot/classes/time.h"
 #include "../../util/godot/classes/window.h"
 #include "../../util/io/log.h"
+#include "../../util/string/format.h"
 #include "../../util/testing/test_macros.h"
 #include "../../util/thread/thread.h"
 
@@ -703,6 +704,121 @@ void test_voxel_lod_terrain_refinement_only_around_edits() {
 		return info.has_mesh && info.visible;
 	});
 	ZN_TEST_ASSERT_MSG(unrefined, "Disabling refinement did not bring back LOD 0 around the viewer");
+}
+
+namespace {
+
+struct RefinementBenchmarkResult {
+	FixedArray<unsigned int, constants::MAX_LOD> visible_blocks_per_lod;
+	unsigned int visible_blocks = 0;
+	unsigned int mesh_blocks = 0;
+	unsigned int data_blocks = 0;
+	uint64_t settle_time_msec = 0;
+};
+
+// Counts visible mesh blocks of the flat test terrain (whose surface is in the Y = 0 layer of blocks).
+void count_visible_blocks(const VoxelLodTerrain &terrain, int view_distance, RefinementBenchmarkResult &result) {
+	result.visible_blocks = 0;
+	for (unsigned int lod_index = 0; lod_index < static_cast<unsigned int>(terrain.get_lod_count()); ++lod_index) {
+		const int r = view_distance / (BLOCK_SIZE << lod_index) + 1;
+		unsigned int count = 0;
+		Vector3i bpos;
+		for (bpos.z = -r; bpos.z <= r; ++bpos.z) {
+			for (bpos.x = -r; bpos.x <= r; ++bpos.x) {
+				for (bpos.y = -1; bpos.y <= 0; ++bpos.y) {
+					const VoxelMeshBlockInfo info = terrain.get_mesh_block_info(bpos, lod_index);
+					if (info.has_mesh && info.visible) {
+						++count;
+					}
+				}
+			}
+		}
+		result.visible_blocks_per_lod[lod_index] = count;
+		result.visible_blocks += count;
+	}
+}
+
+// Runs a terrain with an edit next to the viewer until its visible blocks stop changing.
+RefinementBenchmarkResult run_refinement_benchmark(int refinement_lod) {
+	const int lod_count = 6;
+	const int view_distance = 512;
+
+	VoxelLodTerrain *terrain_node =
+			create_voxel_lod_terrain(VoxelLodTerrain::STREAMING_SYSTEM_LEGACY_OCTREE, false, Ref<VoxelStream>());
+	terrain_node->set_lod_count(lod_count);
+	terrain_node->set_view_distance(view_distance);
+	terrain_node->set_full_load_mode_enabled(true);
+	terrain_node->set_refinement_lod(refinement_lod);
+	ScopedNode<VoxelLodTerrain> terrain(terrain_node);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), view_distance, false);
+
+	Ref<VoxelTool> vt = terrain->get_voxel_tool();
+	add_sphere_at_edited_position(**vt);
+
+	RefinementBenchmarkResult result;
+	const uint64_t start_time = Time::get_singleton()->get_ticks_msec();
+	uint64_t last_change_time = start_time;
+	unsigned int prev_visible = 0;
+	unsigned int prev_mesh_blocks = 0;
+
+	// Settled once the edited block is visible at LOD 0 and nothing changed for a while
+	const bool settled = run_frames_until(*terrain, [&]() {
+		count_visible_blocks(*terrain, view_distance, result);
+		const unsigned int mesh_blocks = static_cast<int>(terrain->call("debug_get_mesh_block_count"));
+		const uint64_t now = Time::get_singleton()->get_ticks_msec();
+		if (result.visible_blocks != prev_visible || mesh_blocks != prev_mesh_blocks) {
+			prev_visible = result.visible_blocks;
+			prev_mesh_blocks = mesh_blocks;
+			last_change_time = now;
+		}
+		return terrain->get_mesh_block_info(Vector3i(), 0).visible && now - last_change_time > 1000;
+	});
+	ZN_TEST_ASSERT_MSG(settled, "Benchmark terrain did not settle in time");
+
+	result.mesh_blocks = static_cast<int>(terrain->call("debug_get_mesh_block_count"));
+	result.data_blocks = terrain->get_storage().get_block_count();
+	result.settle_time_msec = last_change_time - start_time;
+	return result;
+}
+
+void print_refinement_benchmark_result(const char *name, const RefinementBenchmarkResult &r) {
+	zylann::print_line(format(
+			"{}: visible blocks {} (LOD0 {}, LOD1 {}, LOD2 {}, LOD3 {}, LOD4 {}, LOD5 {}), mesh blocks {}, data blocks "
+			"{}, settled in {} ms",
+			name,
+			r.visible_blocks,
+			r.visible_blocks_per_lod[0],
+			r.visible_blocks_per_lod[1],
+			r.visible_blocks_per_lod[2],
+			r.visible_blocks_per_lod[3],
+			r.visible_blocks_per_lod[4],
+			r.visible_blocks_per_lod[5],
+			r.mesh_blocks,
+			r.data_blocks,
+			r.settle_time_msec
+	));
+}
+
+} // namespace
+
+// Compares the cost of a world whose finest voxels are 1/16 of a base voxel (LOD 4), with an edit next to the viewer:
+// - "uniform": LOD 0 everywhere near the viewer, which is what fine voxels cost without refinement.
+// - "refined": unedited terrain stops at LOD 4, and only the edit refines to LOD 0.
+void test_voxel_lod_terrain_refinement_benchmark() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	const RefinementBenchmarkResult uniform = run_refinement_benchmark(0);
+	const RefinementBenchmarkResult refined = run_refinement_benchmark(4);
+	print_refinement_benchmark_result("Refinement benchmark, uniform", uniform);
+	print_refinement_benchmark_result("Refinement benchmark, refined", refined);
+
+	// Both show the edit at full detail
+	ZN_TEST_ASSERT(uniform.visible_blocks_per_lod[0] > 0);
+	ZN_TEST_ASSERT(refined.visible_blocks_per_lod[0] > 0);
+	// Refined detail stays around the edit
+	ZN_TEST_ASSERT(refined.visible_blocks_per_lod[0] * 4 <= uniform.visible_blocks_per_lod[0]);
+	ZN_TEST_ASSERT(refined.mesh_blocks < uniform.mesh_blocks);
 }
 
 } // namespace zylann::voxel::tests

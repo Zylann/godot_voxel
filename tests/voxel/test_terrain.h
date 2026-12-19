@@ -16,6 +16,7 @@ void test_voxel_lod_terrain_blocky_shadow_occluder();
 void test_voxel_terrain_collision_settings();
 void test_voxel_lod_terrain_collision_settings();
 void test_voxel_lod_terrain_refinement_only_around_edits();
+void test_voxel_lod_terrain_refinement_benchmark();
 
 } // namespace zylann::voxel::tests
 
