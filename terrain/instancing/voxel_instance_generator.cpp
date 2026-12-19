@@ -786,8 +786,8 @@ MeshData parse_arrays(
 		return {};
 	}
 
-	if (surface_arrays.size() < ArrayMesh::ARRAY_VERTEX && surface_arrays.size() < ArrayMesh::ARRAY_NORMAL &&
-		surface_arrays.size() < ArrayMesh::ARRAY_INDEX) {
+	if (surface_arrays.size() <= ArrayMesh::ARRAY_VERTEX || surface_arrays.size() <= ArrayMesh::ARRAY_NORMAL ||
+		surface_arrays.size() <= ArrayMesh::ARRAY_INDEX) {
 		return {};
 	}
 
@@ -798,6 +798,7 @@ MeshData parse_arrays(
 
 	Span<const Vector3> vertices = to_span(vertices_pa);
 	if (vertex_range_end > 0) {
+		ERR_FAIL_COND_V(static_cast<size_t>(vertex_range_end) > vertices.size(), {});
 		vertices = vertices.sub(0, vertex_range_end);
 	}
 
@@ -805,15 +806,21 @@ MeshData parse_arrays(
 	ERR_FAIL_COND_V(normals_pa.size() == 0, {});
 	Span<const Vector3> normals = to_span(normals_pa);
 	if (vertex_range_end > 0) {
+		ERR_FAIL_COND_V(static_cast<size_t>(vertex_range_end) > normals.size(), {});
 		normals = normals.sub(0, vertex_range_end);
 	}
 
 	Span<const TexAttrib> tex_attribs;
-	if (use_tex_attribs && surface_arrays.size() >= Mesh::ARRAY_CUSTOM1) {
+	if (use_tex_attribs && surface_arrays.size() > Mesh::ARRAY_CUSTOM1) {
 		const PackedFloat32Array src_vertex_data = surface_arrays[Mesh::ARRAY_CUSTOM1];
 		tex_attribs = to_span(src_vertex_data).reinterpret_cast_to<const TexAttrib>();
 		if (vertex_range_end > 0) {
-			tex_attribs = tex_attribs.sub(0, vertex_range_end);
+			if (static_cast<size_t>(vertex_range_end) <= tex_attribs.size()) {
+				tex_attribs = tex_attribs.sub(0, vertex_range_end);
+			} else {
+				// Missing or incomplete texture data. The material filter will not find anything.
+				tex_attribs = Span<const TexAttrib>();
+			}
 		}
 	}
 
@@ -822,6 +829,7 @@ MeshData parse_arrays(
 	ERR_FAIL_COND_V(mesh_indices_pa.size() % 3 != 0, {});
 	Span<const int32_t> mesh_indices = to_span(mesh_indices_pa);
 	if (index_range_end > 0) {
+		ERR_FAIL_COND_V(static_cast<size_t>(index_range_end) > mesh_indices.size(), {});
 		mesh_indices = mesh_indices.sub(0, index_range_end);
 	}
 
@@ -934,7 +942,7 @@ struct AngularFalloffRange {
 			return true;
 		}
 		if (cosine < min1_cosine) {
-			const float angle = Math::acos(math::clamp(cosine, 0.f, 1.f));
+			const float angle = Math::acos(math::clamp(cosine, -1.f, 1.f));
 			const float d = (max1_rad - angle) / max_falloff_rad;
 			const float n = rng.randf();
 			// We use the square because it gives a better perceived gradient over a surface, as the notion of
@@ -942,7 +950,7 @@ struct AngularFalloffRange {
 			return n > d * d;
 		}
 		if (cosine > max0_cosine) {
-			const float angle = Math::acos(math::clamp(cosine, 0.f, 1.f));
+			const float angle = Math::acos(math::clamp(cosine, -1.f, 1.f));
 			const float d = (angle - min0_rad) / min_falloff_rad;
 			const float n = rng.randf();
 			return n > d * d;
@@ -1283,7 +1291,7 @@ void VoxelInstanceGenerator::generate_transforms(
 	);
 
 	const bool height_filter_active =
-			_min_height != std::numeric_limits<float>::min() || _max_height != std::numeric_limits<float>::max();
+			_min_height != std::numeric_limits<float>::lowest() || _max_height != std::numeric_limits<float>::max();
 	const LinearFalloffRange height_filter(_min_height, _max_height, _min_height_falloff, _max_height_falloff);
 
 	const Vector3f fixed_look_axis = up_mode == UP_MODE_POSITIVE_Y ? Vector3f(1, 0, 0) : Vector3f(0, 1, 0);
@@ -1615,6 +1623,11 @@ float VoxelInstanceGenerator::get_max_slope_falloff_degrees() const {
 }
 
 void VoxelInstanceGenerator::set_min_height(float h) {
+	if (h == std::numeric_limits<float>::min()) {
+		// Former default value (smallest positive float, mistaken for the lowest float). Resources may have stored
+		// it, and it was meant to disable the minimum.
+		h = std::numeric_limits<float>::lowest();
+	}
 	if (h == _min_height) {
 		return;
 	}

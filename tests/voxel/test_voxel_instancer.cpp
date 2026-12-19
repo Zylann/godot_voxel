@@ -219,4 +219,132 @@ void test_instance_generator_material_filter_issue774() {
 	ZN_TEST_ASSERT(transforms.size() > 0);
 }
 
+namespace {
+
+// Square made of two upward-facing triangles, without CUSTOM1 data
+Array make_test_plane_arrays(const float size, const float y) {
+	PackedVector3Array vertices;
+	vertices.push_back(Vector3(0, y, 0));
+	vertices.push_back(Vector3(size, y, 0));
+	vertices.push_back(Vector3(size, y, size));
+	vertices.push_back(Vector3(0, y, size));
+
+	PackedVector3Array normals;
+	for (int i = 0; i < 4; ++i) {
+		normals.push_back(Vector3(0, 1, 0));
+	}
+
+	PackedInt32Array indices;
+	indices.push_back(0);
+	indices.push_back(2);
+	indices.push_back(1);
+	indices.push_back(0);
+	indices.push_back(3);
+	indices.push_back(2);
+
+	Array mesh_arrays;
+	mesh_arrays.resize(ArrayMesh::ARRAY_MAX);
+	mesh_arrays[ArrayMesh::ARRAY_VERTEX] = vertices;
+	mesh_arrays[ArrayMesh::ARRAY_NORMAL] = normals;
+	mesh_arrays[ArrayMesh::ARRAY_INDEX] = indices;
+	return mesh_arrays;
+}
+
+} // namespace
+
+void test_instance_generator_max_height_only_keeps_negative_heights() {
+	// The plane is at Y=-8 in world space (block at Y=-1, plane at local Y=8)
+	const Array mesh_arrays = make_test_plane_arrays(16.f, 8.f);
+
+	Ref<VoxelInstanceGenerator> generator;
+	generator.instantiate();
+	generator->set_emit_mode(VoxelInstanceGenerator::EMIT_FROM_FACES);
+	generator->set_density(1.f);
+	// Only the maximum is set. The minimum stays at its default, which must not filter anything.
+	generator->set_max_height(100.f);
+
+	StdVector<Transform3f> transforms;
+	generator->generate_transforms(
+			transforms,
+			Vector3i(0, -1, 0),
+			0,
+			0,
+			mesh_arrays,
+			-1,
+			-1,
+			UP_MODE_POSITIVE_Y,
+			0xff,
+			16.f,
+			Ref<VoxelGenerator>()
+	);
+	ZN_TEST_ASSERT(transforms.size() > 0);
+
+	// An explicit minimum still filters
+	generator->set_min_height(0.f);
+	generator->generate_transforms(
+			transforms,
+			Vector3i(0, -1, 0),
+			0,
+			0,
+			mesh_arrays,
+			-1,
+			-1,
+			UP_MODE_POSITIVE_Y,
+			0xff,
+			16.f,
+			Ref<VoxelGenerator>()
+	);
+	ZN_TEST_ASSERT(transforms.size() == 0);
+}
+
+void test_instance_generator_material_filter_without_custom_array() {
+	// A surface with no CUSTOM1 data, and vertex/index ranges given. This used to assert in `Span::sub`.
+	const Array mesh_arrays = make_test_plane_arrays(16.f, 8.f);
+
+	Ref<VoxelInstanceGenerator> generator;
+	generator.instantiate();
+	generator->set_emit_mode(VoxelInstanceGenerator::EMIT_FROM_FACES);
+	generator->set_density(1.f);
+	generator->set_voxel_material_filter_enabled(true);
+	generator->set_voxel_material_filter_mask(1 << 0);
+
+	StdVector<Transform3f> transforms;
+	generator->generate_transforms(
+			transforms,
+			Vector3i(0, 0, 0),
+			0,
+			0,
+			mesh_arrays,
+			4,
+			6,
+			UP_MODE_POSITIVE_Y,
+			0xff,
+			16.f,
+			Ref<VoxelGenerator>()
+	);
+	// No material data, so the filter finds nothing
+	ZN_TEST_ASSERT(transforms.size() == 0);
+
+	// Arrays too short to hold an index array are ignored
+	Array short_arrays;
+	short_arrays.resize(ArrayMesh::ARRAY_NORMAL + 1);
+	short_arrays[ArrayMesh::ARRAY_VERTEX] = mesh_arrays[ArrayMesh::ARRAY_VERTEX];
+	short_arrays[ArrayMesh::ARRAY_NORMAL] = mesh_arrays[ArrayMesh::ARRAY_NORMAL];
+	generator->set_voxel_material_filter_enabled(false);
+	generator->generate_transforms(
+			transforms,
+			Vector3i(0, 0, 0),
+			0,
+			0,
+			short_arrays,
+			-1,
+			-1,
+			UP_MODE_POSITIVE_Y,
+			0xff,
+			16.f,
+			Ref<VoxelGenerator>()
+	);
+	ZN_TEST_ASSERT(transforms.size() == 0);
+}
+
 } // namespace zylann::voxel::tests
