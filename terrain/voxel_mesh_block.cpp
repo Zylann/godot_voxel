@@ -237,6 +237,24 @@ void VoxelMeshBlock::set_collision_margin(float margin) {
 	}
 }
 
+uint32_t VoxelMeshBlock::get_collision_layer() const {
+	return _static_body.is_valid() ? _static_body.get_collision_layer() : 0;
+}
+
+uint32_t VoxelMeshBlock::get_collision_mask() const {
+	return _static_body.is_valid() ? _static_body.get_collision_mask() : 0;
+}
+
+float VoxelMeshBlock::get_collision_margin() const {
+	if (_static_body.is_valid()) {
+		Ref<Shape3D> shape = _static_body.get_shape(0);
+		if (shape.is_valid()) {
+			return shape->get_margin();
+		}
+	}
+	return 0.f;
+}
+
 void VoxelMeshBlock::drop_collision() {
 	if (_static_body.is_valid()) {
 		_static_body.destroy();

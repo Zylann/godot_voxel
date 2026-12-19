@@ -1,4 +1,5 @@
 #include "test_terrain.h"
+#include <cmath>
 
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
 
@@ -232,6 +233,46 @@ Box3i get_box_around_origin_blocks(int radius_in_blocks) {
 	return Box3i::from_min_max(
 			Vector3iUtil::create(-radius_in_blocks * BLOCK_SIZE), Vector3iUtil::create(radius_in_blocks * BLOCK_SIZE)
 	);
+}
+
+// Collision settings changed after blocks have collision shapes apply to those blocks, and to blocks created later.
+template <typename TTerrain, typename FGetInfo>
+void check_collision_settings_propagate(TTerrain &terrain, TestViewer &viewer, FGetInfo get_info) {
+	const Vector3i surface_bpos(0, 0, 0);
+	ZN_TEST_ASSERT(run_frames_until(terrain, [&get_info, surface_bpos]() {
+		return get_info(surface_bpos).has_collision_shape;
+	}));
+	{
+		const VoxelMeshBlockInfo info = get_info(surface_bpos);
+		ZN_TEST_ASSERT(info.collision_layer == 1);
+		ZN_TEST_ASSERT(info.collision_mask == 1);
+	}
+
+	const uint32_t layer = 0b0100;
+	const uint32_t mask = 0b1010;
+	const float margin = 0.125f;
+	terrain.set_collision_layer(layer);
+	terrain.set_collision_mask(mask);
+	terrain.set_collision_margin(margin);
+	{
+		const VoxelMeshBlockInfo info = get_info(surface_bpos);
+		ZN_TEST_ASSERT(info.collision_layer == layer);
+		ZN_TEST_ASSERT(info.collision_mask == mask);
+		ZN_TEST_ASSERT(std::abs(info.collision_margin - margin) < 0.0001f);
+	}
+
+	viewer.set_position(FAR_AWAY_POSITION);
+	const Vector3i far_bpos = math::floor_to_int(FAR_AWAY_POSITION) >> 4;
+	const Vector3i far_surface_bpos(far_bpos.x, 0, far_bpos.z);
+	ZN_TEST_ASSERT(run_frames_until(terrain, [&get_info, far_surface_bpos]() {
+		return get_info(far_surface_bpos).has_collision_shape;
+	}));
+	{
+		const VoxelMeshBlockInfo info = get_info(far_surface_bpos);
+		ZN_TEST_ASSERT(info.collision_layer == layer);
+		ZN_TEST_ASSERT(info.collision_mask == mask);
+		ZN_TEST_ASSERT(std::abs(info.collision_margin - margin) < 0.0001f);
+	}
 }
 
 } // namespace
@@ -565,6 +606,30 @@ void test_voxel_lod_terrain_blocky_shadow_occluder() {
 		return info.has_mesh && info.has_shadow_occluder && info.visible;
 	});
 	ZN_TEST_ASSERT_MSG(meshed, "Blocky LOD mesh block did not get a mesh and a shadow occluder in time");
+}
+
+void test_voxel_terrain_collision_settings() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelTerrain> terrain(create_voxel_terrain(true, Ref<VoxelStream>()));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 32, true);
+	check_collision_settings_propagate(*terrain, viewer, [&terrain](Vector3i bpos) {
+		return terrain->get_mesh_block_info(bpos);
+	});
+}
+
+void test_voxel_lod_terrain_collision_settings() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelLodTerrain> terrain(
+			create_voxel_lod_terrain(VoxelLodTerrain::STREAMING_SYSTEM_CLIPBOX, true, Ref<VoxelStream>())
+	);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 64, true);
+	check_collision_settings_propagate(*terrain, viewer, [&terrain](Vector3i bpos) {
+		return terrain->get_mesh_block_info(bpos, 0);
+	});
 }
 
 } // namespace zylann::voxel::tests

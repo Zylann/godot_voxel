@@ -327,36 +327,36 @@ void VoxelTerrain::set_generate_collisions(bool enabled) {
 }
 
 void VoxelTerrain::set_collision_layer(int layer) {
-	_collision_layer = layer;
+	_collision_settings.layer = layer;
 	_mesh_map.for_each_block([layer](VoxelMeshBlockVT &block) { //
 		block.set_collision_layer(layer);
 	});
 }
 
 int VoxelTerrain::get_collision_layer() const {
-	return _collision_layer;
+	return _collision_settings.layer;
 }
 
 void VoxelTerrain::set_collision_mask(int mask) {
-	_collision_mask = mask;
+	_collision_settings.mask = mask;
 	_mesh_map.for_each_block([mask](VoxelMeshBlockVT &block) { //
 		block.set_collision_mask(mask);
 	});
 }
 
 int VoxelTerrain::get_collision_mask() const {
-	return _collision_mask;
+	return _collision_settings.mask;
 }
 
 void VoxelTerrain::set_collision_margin(float margin) {
-	_collision_margin = margin;
+	_collision_settings.margin = margin;
 	_mesh_map.for_each_block([margin](VoxelMeshBlockVT &block) { //
 		block.set_collision_margin(margin);
 	});
 }
 
 float VoxelTerrain::get_collision_margin() const {
-	return _collision_margin;
+	return _collision_settings.margin;
 }
 
 int VoxelTerrain::get_max_view_distance() const {
@@ -2008,16 +2008,9 @@ void VoxelTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 	if (ob.surfaces.surfaces.size() > 0 && mesh.is_valid() && !block->has_mesh()) {
 		// TODO The mesh could come from an edited region!
 		// We would have to know if specific voxels got edited, or different from the generator
-		// TODO Support multi-surfaces in VoxelInstancer
 #ifdef VOXEL_ENABLE_INSTANCER
 		if (_instancer != nullptr) {
-			_instancer->on_mesh_block_enter(
-					ob.position,
-					ob.lod,
-					ob.surfaces.surfaces[0].arrays,
-					ob.surfaces.collision_surface.submesh_vertex_end,
-					ob.surfaces.collision_surface.submesh_index_end
-			);
+			notify_instancer_mesh_block_enter(*_instancer, ob);
 		}
 #endif
 	}
@@ -2046,9 +2039,7 @@ void VoxelTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 	const bool gen_collisions = _generate_collisions && block->collision_viewers.get() > 0;
 	if (gen_collisions) {
 		Ref<Shape3D> collision_shape = make_collision_shape_from_mesher_output(ob.surfaces, **_mesher);
-		set_mesh_block_collision_shape(
-				*block, collision_shape, *this, { _collision_margin, _collision_layer, _collision_mask }
-		);
+		set_mesh_block_collision_shape(*block, collision_shape, *this, _collision_settings);
 	}
 
 	block->set_visible(block->mesh_viewers.get() > 0);

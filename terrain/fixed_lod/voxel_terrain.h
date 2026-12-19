@@ -354,9 +354,7 @@ private:
 	std::shared_ptr<MeshingDependency> _meshing_dependency;
 
 	bool _generate_collisions = true;
-	unsigned int _collision_layer = 1;
-	unsigned int _collision_mask = 1;
-	float _collision_margin = constants::DEFAULT_COLLISION_MARGIN;
+	MeshBlockCollisionSettings _collision_settings{ constants::DEFAULT_COLLISION_MARGIN, 1, 1 };
 	// bool _stream_enabled = false;
 	bool _block_enter_notification_enabled = false;
 	bool _area_edit_notification_enabled = false;

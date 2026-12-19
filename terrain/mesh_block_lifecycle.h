@@ -22,12 +22,6 @@ struct MeshBlockMeshes {
 // output has no surface.
 MeshBlockMeshes build_mesh_block_meshes(VoxelEngine::BlockMeshOutput &ob, const VoxelMesher &mesher);
 
-struct MeshBlockCollisionSettings {
-	float margin;
-	uint32_t layer;
-	uint32_t mask;
-};
-
 // Sets the collision shape of a mesh block, with the terrain's collision settings, and the scene tree's debug
 // collision options when the terrain is in the tree.
 void set_mesh_block_collision_shape(
@@ -36,6 +30,13 @@ void set_mesh_block_collision_shape(
 		const Node3D &terrain,
 		const MeshBlockCollisionSettings &settings
 );
+
+#ifdef VOXEL_ENABLE_INSTANCER
+class VoxelInstancer;
+// Tells the instancer a mesh block has a surface, so it can generate instances on it. The output must have at least one
+// surface.
+void notify_instancer_mesh_block_enter(VoxelInstancer &instancer, const VoxelEngine::BlockMeshOutput &ob);
+#endif
 
 // Shadow casting mode of shadow occluder meshes. They only render into shadows, unless shown for debugging.
 inline RenderingServerEnums::ShadowCastingSetting get_shadow_occluder_mode(const bool debug_draw_shadow_occluders) {

@@ -220,6 +220,10 @@ public:
 	Dictionary debug_get_mesh_block_info(Vector3 fbpos, int lod_index) const;
 	// Internal, used by tests
 	VoxelMeshBlockInfo get_mesh_block_info(Vector3i bpos, unsigned int lod_index) const;
+
+	inline const MeshBlockCollisionSettings &get_mesh_block_collision_settings() const {
+		return _collision_settings;
+	}
 	Array debug_get_octree_positions() const;
 	Array debug_get_octrees_detailed() const;
 
@@ -302,6 +306,14 @@ protected:
 	void _on_render_layers_mask_changed() override;
 
 private:
+	// Calls `f(VoxelMeshBlockVLT &)` for every mesh block of every LOD.
+	template <typename F>
+	void for_each_mesh_block(F f) {
+		for (VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map : _mesh_maps_per_lod) {
+			mesh_map.for_each_block(f);
+		}
+	}
+
 	void process(float delta);
 	void apply_quick_reloading_blocks();
 	void apply_main_thread_update_tasks();
@@ -402,9 +414,7 @@ private:
 	StdVector<FadingOutMesh> _fading_out_meshes;
 
 	unsigned int _collision_lod_count = 0;
-	unsigned int _collision_layer = 1;
-	unsigned int _collision_mask = 1;
-	float _collision_margin = constants::DEFAULT_COLLISION_MARGIN;
+	MeshBlockCollisionSettings _collision_settings{ constants::DEFAULT_COLLISION_MARGIN, 1, 1 };
 	int _collision_update_delay = 0;
 	FixedArray<StdVector<Vector3i>, constants::MAX_LOD> _deferred_collision_updates_per_lod;
 

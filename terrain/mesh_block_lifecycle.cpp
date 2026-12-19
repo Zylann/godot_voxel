@@ -6,6 +6,10 @@
 #include "../util/godot/classes/scene_tree.h"
 #include "../util/profiling.h"
 
+#ifdef VOXEL_ENABLE_INSTANCER
+#include "instancing/voxel_instancer.h"
+#endif
+
 namespace zylann::voxel {
 
 MeshBlockMeshes build_mesh_block_meshes(VoxelEngine::BlockMeshOutput &ob, const VoxelMesher &mesher) {
@@ -66,5 +70,19 @@ void set_mesh_block_collision_shape(
 	block.set_collision_layer(settings.layer);
 	block.set_collision_mask(settings.mask);
 }
+
+#ifdef VOXEL_ENABLE_INSTANCER
+void notify_instancer_mesh_block_enter(VoxelInstancer &instancer, const VoxelEngine::BlockMeshOutput &ob) {
+	ZN_ASSERT_RETURN(ob.surfaces.surfaces.size() > 0);
+	// TODO Support multi-surfaces in VoxelInstancer
+	instancer.on_mesh_block_enter(
+			ob.position,
+			ob.lod,
+			ob.surfaces.surfaces[0].arrays,
+			ob.surfaces.collision_surface.submesh_vertex_end,
+			ob.surfaces.collision_surface.submesh_index_end
+	);
+}
+#endif
 
 } // namespace zylann::voxel
