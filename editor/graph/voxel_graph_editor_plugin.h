@@ -9,6 +9,9 @@
 #include "voxel_graph_node_inspector_wrapper.h"
 
 ZN_GODOT_FORWARD_DECLARE(class Button)
+#ifdef ZN_GODOT
+class EditorDock;
+#endif
 
 namespace zylann::voxel {
 
@@ -33,6 +36,16 @@ private:
 
 	void _notification(int p_what);
 
+	// Hosting the graph editor in the editor's bottom area.
+	// Module builds use an `EditorDock` (Godot 4.6+), because `add_control_to_bottom_panel` is deprecated and compiled
+	// out of engines built with `deprecated=no`. Extension builds target an API without `EditorDock`.
+	void bottom_panel_add();
+	void bottom_panel_remove();
+	void bottom_panel_show();
+	void bottom_panel_hide();
+	bool bottom_panel_is_shown() const;
+	void bottom_panel_collapse();
+
 	void undock_graph_editor();
 	void dock_graph_editor();
 	void update_graph_editor_window_title();
@@ -52,7 +65,12 @@ private:
 	VoxelGraphEditor *_graph_editor = nullptr;
 	VoxelGraphEditorWindow *_graph_editor_window = nullptr;
 	VoxelGraphEditorIODialog *_io_dialog = nullptr;
+#ifdef ZN_GODOT
+	EditorDock *_dock = nullptr;
+	bool _dock_shown = false;
+#else
 	Button *_bottom_panel_button = nullptr;
+#endif
 	bool _deferred_visibility_scheduled = false;
 	zylann::godot::ObjectWeakRef<VoxelNode> _voxel_node;
 	StdVector<Ref<VoxelGraphNodeInspectorWrapper>> _node_wrappers;
