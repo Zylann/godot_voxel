@@ -1,0 +1,489 @@
+#include "test_terrain.h"
+
+#ifdef VOXEL_ENABLE_SMOOTH_MESHING
+
+#include "../../edition/voxel_tool.h"
+#include "../../engine/voxel_engine.h"
+#include "../../generators/simple/voxel_generator_flat.h"
+#include "../../meshers/transvoxel/voxel_mesher_transvoxel.h"
+#include "../../storage/voxel_data.h"
+#include "../../streams/voxel_stream_memory.h"
+#include "../../terrain/fixed_lod/voxel_terrain.h"
+#include "../../terrain/variable_lod/voxel_lod_terrain.h"
+#include "../../util/godot/classes/scene_tree.h"
+#include "../../util/godot/classes/time.h"
+#include "../../util/godot/classes/window.h"
+#include "../../util/io/log.h"
+#include "../../util/testing/test_macros.h"
+#include "../../util/thread/thread.h"
+
+// These tests run terrain nodes inside the SceneTree, and drive frames by hand: each frame runs `VoxelEngine::process`
+// and sends `NOTIFICATION_PROCESS` to the terrain. Viewers are registered directly with `VoxelEngine` rather than with
+// `VoxelViewer` nodes, so they are added and removed immediately.
+//
+// They need the SceneTree root to be inside the tree, which is the case once the main loop runs (for example from a
+// node's `_ready`, or from `_process` of a SceneTree script). It is not yet the case in `_init` or `_initialize` of a
+// SceneTree script. In that case the tests print an error and do nothing.
+
+namespace zylann::voxel::tests {
+
+namespace {
+
+// The flat generator puts the surface at this height. It is inside the mesh blocks at Y = 0, away from their borders,
+// so those blocks have a mesh and the blocks above and below do not.
+constexpr float SURFACE_HEIGHT = 8.5f;
+
+// The terrains use 16-voxel data and mesh blocks.
+constexpr int BLOCK_SIZE = 16;
+
+// Far enough that nothing around the origin stays loaded.
+const Vector3 FAR_AWAY_POSITION(4096, SURFACE_HEIGHT, 0);
+
+constexpr uint64_t DEFAULT_TIMEOUT_MSEC = 30'000;
+
+Node *get_test_root() {
+	SceneTree *tree = SceneTree::get_singleton();
+	if (tree == nullptr) {
+		return nullptr;
+	}
+	Window *root = tree->get_root();
+	if (root == nullptr || !root->is_inside_tree()) {
+		return nullptr;
+	}
+	return root;
+}
+
+bool can_run_terrain_tests() {
+	if (get_test_root() == nullptr) {
+		ZN_PRINT_ERROR(
+				"Terrain test skipped: it needs the SceneTree root inside the tree. Run tests from a node's "
+				"_ready or from _process, not from _init or _initialize of a SceneTree script."
+		);
+		return false;
+	}
+	return true;
+}
+
+class TestViewer {
+public:
+	TestViewer(Vector3 position, unsigned int distance, bool requires_collisions) {
+		VoxelEngine &ve = VoxelEngine::get_singleton();
+		_id = ve.add_viewer();
+		VoxelEngine::Viewer::Distances distances;
+		distances.horizontal = distance;
+		distances.vertical = distance;
+		ve.set_viewer_distances(_id, distances);
+		ve.set_viewer_requires_visuals(_id, true);
+		ve.set_viewer_requires_collisions(_id, requires_collisions);
+		ve.set_viewer_position(_id, position);
+	}
+
+	~TestViewer() {
+		VoxelEngine::get_singleton().remove_viewer(_id);
+	}
+
+	void set_position(Vector3 position) {
+		VoxelEngine::get_singleton().set_viewer_position(_id, position);
+	}
+
+private:
+	ViewerID _id;
+};
+
+void run_frame(Node &terrain) {
+	VoxelEngine::get_singleton().process();
+	terrain.notification(Node::NOTIFICATION_PROCESS);
+}
+
+// Runs frames until `predicate` returns true. Returns false if it is still false after the timeout.
+template <typename F>
+bool run_frames_until(Node &terrain, F predicate, uint64_t timeout_msec = DEFAULT_TIMEOUT_MSEC) {
+	const uint64_t start_time = Time::get_singleton()->get_ticks_msec();
+	while (true) {
+		run_frame(terrain);
+		if (predicate()) {
+			return true;
+		}
+		if (Time::get_singleton()->get_ticks_msec() - start_time > timeout_msec) {
+			return false;
+		}
+		Thread::sleep_usec(1000);
+	}
+}
+
+void run_frames_for(Node &terrain, uint64_t duration_msec) {
+	run_frames_until(terrain, []() { return false; }, duration_msec);
+}
+
+Ref<VoxelGeneratorFlat> create_flat_generator() {
+	Ref<VoxelGeneratorFlat> generator;
+	generator.instantiate();
+	generator->set_height(SURFACE_HEIGHT);
+	return generator;
+}
+
+Ref<VoxelMesherTransvoxel> create_mesher() {
+	Ref<VoxelMesherTransvoxel> mesher;
+	mesher.instantiate();
+	return mesher;
+}
+
+// Adds a node to the tree for the scope of a test, and frees it after.
+template <typename T>
+class ScopedNode {
+public:
+	ScopedNode(T *node) : _node(node) {
+		Node *root = get_test_root();
+		ZN_TEST_ASSERT(root != nullptr);
+		root->add_child(_node);
+	}
+
+	~ScopedNode() {
+		// Let pending tasks finish, so their results are not delivered to a node being destroyed in the middle of a
+		// frame. Results arriving after the node is gone are dropped, which is also part of what we test.
+		run_frames_for(*_node, 50);
+		_node->get_parent()->remove_child(_node);
+		memdelete(_node);
+	}
+
+	T &operator*() const {
+		return *_node;
+	}
+
+	T *operator->() const {
+		return _node;
+	}
+
+private:
+	T *_node;
+};
+
+// Reads a block from the stream. If found, returns true and writes it into `out_voxels` when not null.
+bool stream_has_block(VoxelStreamMemory &stream, Vector3i bpos, unsigned int lod_index, VoxelBuffer *out_voxels) {
+	VoxelBuffer voxels(VoxelBuffer::ALLOCATOR_DEFAULT);
+	VoxelBuffer &dst = out_voxels != nullptr ? *out_voxels : voxels;
+	dst.create(Vector3iUtil::create(BLOCK_SIZE));
+	VoxelStream::VoxelQueryData q{ dst, bpos, static_cast<uint8_t>(lod_index), VoxelStream::RESULT_ERROR };
+	stream.load_voxel_block(q);
+	return q.result == VoxelStream::RESULT_BLOCK_FOUND;
+}
+
+// A position above the surface, inside the mesh block at the origin, that the edit tests fill with matter.
+const Vector3i EDITED_VOXEL_POSITION(8, 11, 8);
+
+void add_sphere_at_edited_position(VoxelTool &vt) {
+	vt.set_mode(VoxelTool::MODE_ADD);
+	vt.do_sphere(Vector3(EDITED_VOXEL_POSITION) + Vector3(0, -1, 0), 4.f);
+}
+
+// VoxelTerrain
+
+VoxelTerrain *create_voxel_terrain(bool generate_collisions, Ref<VoxelStream> stream) {
+	VoxelTerrain *terrain = memnew(VoxelTerrain);
+	terrain->set_name("TestVoxelTerrain");
+	terrain->set_generator(create_flat_generator());
+	terrain->set_mesher(create_mesher());
+	terrain->set_generate_collisions(generate_collisions);
+	terrain->set_max_view_distance(64);
+	if (stream.is_valid()) {
+		terrain->set_stream(stream);
+	}
+	return terrain;
+}
+
+Box3i get_box_around_origin_blocks(int radius_in_blocks) {
+	return Box3i::from_min_max(
+			Vector3iUtil::create(-radius_in_blocks * BLOCK_SIZE), Vector3iUtil::create(radius_in_blocks * BLOCK_SIZE)
+	);
+}
+
+} // namespace
+
+void test_voxel_terrain_streaming_meshing_collision() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelTerrain> terrain(create_voxel_terrain(true, Ref<VoxelStream>()));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 48, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const Vector3i above_bpos(0, 2, 0);
+	const Vector3i below_bpos(0, -2, 0);
+
+	// Load and mesh around the viewer
+	const bool loaded = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos);
+		return terrain->is_area_meshed(get_box_around_origin_blocks(1)) && info.has_mesh && info.has_collision_shape;
+	});
+	ZN_TEST_ASSERT_MSG(loaded, "Terrain did not load and mesh around the viewer in time");
+
+	ZN_TEST_ASSERT(terrain->has_data_block(surface_bpos));
+	ZN_TEST_ASSERT(terrain->has_data_block(above_bpos));
+	ZN_TEST_ASSERT(terrain->has_data_block(below_bpos));
+
+	{
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos);
+		ZN_TEST_ASSERT(info.exists);
+		ZN_TEST_ASSERT(info.has_mesh);
+		ZN_TEST_ASSERT(info.visible);
+		ZN_TEST_ASSERT(info.has_collision_shape);
+		ZN_TEST_ASSERT(info.collision_enabled);
+	}
+	// Air and solid blocks have no surface, so they are loaded but have neither mesh nor collision
+	for (const Vector3i bpos : { above_bpos, below_bpos }) {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(bpos);
+		ZN_TEST_ASSERT(info.exists);
+		ZN_TEST_ASSERT(!info.has_mesh);
+		ZN_TEST_ASSERT(!info.has_collision_shape);
+	}
+
+	{
+		StdVector<Vector3i> meshed_positions;
+		terrain->get_meshed_block_positions(meshed_positions);
+		ZN_TEST_ASSERT(meshed_positions.size() > 0);
+		for (const Vector3i bpos : meshed_positions) {
+			// Transvoxel needs neighbor voxels, so the block below the surface one can have a mesh too
+			ZN_TEST_ASSERT_MSG(bpos.y == 0 || bpos.y == -1, "Only blocks near the surface should have a mesh");
+		}
+	}
+
+	// Data and meshes are unloaded when the viewer moves away, and load at the new location
+	viewer.set_position(FAR_AWAY_POSITION);
+	const Vector3i far_bpos = math::floor_to_int(FAR_AWAY_POSITION) >> 4;
+	const Vector3i far_surface_bpos(far_bpos.x, 0, far_bpos.z);
+
+	const bool moved = run_frames_until(*terrain, [&terrain, surface_bpos, far_surface_bpos]() {
+		return !terrain->has_data_block(surface_bpos) && !terrain->get_mesh_block_info(surface_bpos).exists &&
+				terrain->get_mesh_block_info(far_surface_bpos).has_mesh;
+	});
+	ZN_TEST_ASSERT_MSG(moved, "Terrain did not follow the viewer in time");
+	ZN_TEST_ASSERT(terrain->get_mesh_block_info(far_surface_bpos).has_collision_shape);
+}
+
+void test_voxel_terrain_collisions_disabled() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelTerrain> terrain(create_voxel_terrain(false, Ref<VoxelStream>()));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 32, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const bool meshed = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		return terrain->get_mesh_block_info(surface_bpos).has_mesh;
+	});
+	ZN_TEST_ASSERT(meshed);
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(surface_bpos).has_collision_shape);
+}
+
+void test_voxel_terrain_edit_save_reload() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	Ref<VoxelStreamMemory> stream;
+	stream.instantiate();
+
+	ScopedNode<VoxelTerrain> terrain(create_voxel_terrain(true, stream));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 32, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const Box3i edit_area = Box3i::from_center_extents(EDITED_VOXEL_POSITION, Vector3i(6, 6, 6));
+
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, edit_area]() { return terrain->is_area_meshed(edit_area); }));
+
+	Ref<VoxelTool> vt = terrain->get_voxel_tool();
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) > 0.f);
+	add_sphere_at_edited_position(**vt);
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
+	// Nothing was saved yet
+	ZN_TEST_ASSERT(!stream_has_block(**stream, surface_bpos, 0, nullptr));
+
+	// The edited block is saved when it unloads
+	viewer.set_position(FAR_AWAY_POSITION);
+	const bool saved = run_frames_until(*terrain, [&terrain, &stream, surface_bpos]() {
+		return !terrain->has_data_block(surface_bpos) && stream_has_block(**stream, surface_bpos, 0, nullptr);
+	});
+	ZN_TEST_ASSERT_MSG(saved, "Edited block was not saved when unloaded");
+	{
+		VoxelBuffer saved_voxels(VoxelBuffer::ALLOCATOR_DEFAULT);
+		ZN_TEST_ASSERT(stream_has_block(**stream, surface_bpos, 0, &saved_voxels));
+		const Vector3i rpos = EDITED_VOXEL_POSITION - surface_bpos * BLOCK_SIZE;
+		ZN_TEST_ASSERT(saved_voxels.get_voxel_f(rpos, VoxelBuffer::CHANNEL_SDF) < 0.f);
+	}
+	// Unedited blocks are not saved
+	ZN_TEST_ASSERT(!stream_has_block(**stream, Vector3i(0, 2, 0), 0, nullptr));
+
+	// Coming back loads the edit from the stream
+	viewer.set_position(Vector3(0, SURFACE_HEIGHT, 0));
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, edit_area]() { return terrain->is_area_meshed(edit_area); }));
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
+}
+
+// VoxelLodTerrain
+
+namespace {
+
+VoxelLodTerrain *create_voxel_lod_terrain(
+		VoxelLodTerrain::StreamingSystem streaming_system,
+		bool generate_collisions,
+		Ref<VoxelStream> stream
+) {
+	VoxelLodTerrain *terrain = memnew(VoxelLodTerrain);
+	terrain->set_name("TestVoxelLodTerrain");
+	terrain->set_streaming_system(streaming_system);
+	terrain->set_generator(create_flat_generator());
+	terrain->set_mesher(create_mesher());
+	terrain->set_lod_count(3);
+	terrain->set_view_distance(128);
+	terrain->set_generate_collisions(generate_collisions);
+	if (stream.is_valid()) {
+		terrain->set_stream(stream);
+	}
+	return terrain;
+}
+
+bool lod_terrain_has_any_mesh_at_lod(const VoxelLodTerrain &terrain, unsigned int lod_index, int radius_in_blocks) {
+	Vector3i bpos;
+	for (bpos.z = -radius_in_blocks; bpos.z <= radius_in_blocks; ++bpos.z) {
+		for (bpos.x = -radius_in_blocks; bpos.x <= radius_in_blocks; ++bpos.x) {
+			for (bpos.y = -1; bpos.y <= 0; ++bpos.y) {
+				if (terrain.get_mesh_block_info(bpos, lod_index).has_mesh) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+void test_voxel_lod_terrain_streaming_meshing_collision(VoxelLodTerrain::StreamingSystem streaming_system) {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelLodTerrain> terrain(create_voxel_lod_terrain(streaming_system, true, Ref<VoxelStream>()));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 128, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const Box3i near_box = Box3i::from_center_extents(Vector3i(0, int(SURFACE_HEIGHT), 0), Vector3i(8, 4, 8));
+
+	const bool loaded = run_frames_until(*terrain, [&terrain, surface_bpos, near_box]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos, 0);
+		return terrain->is_area_meshed(near_box, 0) && info.has_mesh && info.visible && info.has_collision_shape &&
+				lod_terrain_has_any_mesh_at_lod(*terrain, 1, 6);
+	});
+	ZN_TEST_ASSERT_MSG(loaded, "LOD terrain did not load and mesh around the viewer in time");
+
+	const VoxelData &data = terrain->get_storage();
+	ZN_TEST_ASSERT(data.has_block(surface_bpos, 0));
+	{
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos, 0);
+		ZN_TEST_ASSERT(info.collision_enabled);
+	}
+	// Blocks without a surface don't get a mesh block
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(0, 2, 0), 0).has_mesh);
+
+	// Moving away unloads the area, and loads the new one
+	viewer.set_position(FAR_AWAY_POSITION);
+	const Vector3i far_bpos = math::floor_to_int(FAR_AWAY_POSITION) >> 4;
+	const Vector3i far_surface_bpos(far_bpos.x, 0, far_bpos.z);
+
+	const bool moved = run_frames_until(*terrain, [&terrain, &data, surface_bpos, far_surface_bpos]() {
+		return !data.has_block(surface_bpos, 0) && !terrain->get_mesh_block_info(surface_bpos, 0).exists &&
+				terrain->get_mesh_block_info(far_surface_bpos, 0).has_mesh &&
+				terrain->get_mesh_block_info(far_surface_bpos, 0).visible;
+	});
+	ZN_TEST_ASSERT_MSG(moved, "LOD terrain did not follow the viewer in time");
+}
+
+void test_voxel_lod_terrain_edit_save_reload(VoxelLodTerrain::StreamingSystem streaming_system) {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	Ref<VoxelStreamMemory> stream;
+	stream.instantiate();
+
+	ScopedNode<VoxelLodTerrain> terrain(create_voxel_lod_terrain(streaming_system, true, stream));
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 128, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const Box3i edit_area = Box3i::from_center_extents(EDITED_VOXEL_POSITION, Vector3i(6, 6, 6));
+	const VoxelData &data = terrain->get_storage();
+
+	// Wait for LOD 0 to be meshed, and for the data blocks the edit cascades to at every LOD
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, &data, edit_area]() {
+		for (unsigned int lod_index = 0; lod_index < data.get_lod_count(); ++lod_index) {
+			if (!data.has_block(Vector3i(), lod_index)) {
+				return false;
+			}
+		}
+		return terrain->is_area_meshed(edit_area, 0);
+	}));
+
+	Ref<VoxelTool> vt = terrain->get_voxel_tool();
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) > 0.f);
+	add_sphere_at_edited_position(**vt);
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
+
+	// The edit is remeshed. Mesh blocks around it go out of date, then up to date again.
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, edit_area]() {
+		return terrain->is_area_meshed(edit_area, 0);
+	}));
+
+	// Edited blocks are saved when they unload, at LOD 0 and at the LODs the edit propagated to
+	viewer.set_position(FAR_AWAY_POSITION);
+	const bool saved = run_frames_until(*terrain, [&data, &stream, surface_bpos]() {
+		return !data.has_block(surface_bpos, 0) && stream_has_block(**stream, surface_bpos, 0, nullptr);
+	});
+	ZN_TEST_ASSERT_MSG(saved, "Edited block was not saved when unloaded");
+	{
+		VoxelBuffer saved_voxels(VoxelBuffer::ALLOCATOR_DEFAULT);
+		ZN_TEST_ASSERT(stream_has_block(**stream, surface_bpos, 0, &saved_voxels));
+		const Vector3i rpos = EDITED_VOXEL_POSITION - surface_bpos * BLOCK_SIZE;
+		ZN_TEST_ASSERT(saved_voxels.get_voxel_f(rpos, VoxelBuffer::CHANNEL_SDF) < 0.f);
+	}
+	ZN_TEST_ASSERT(!stream_has_block(**stream, Vector3i(0, 2, 0), 0, nullptr));
+
+	// Coming back loads the edit from the stream
+	viewer.set_position(Vector3(0, SURFACE_HEIGHT, 0));
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, edit_area]() {
+		return terrain->is_area_meshed(edit_area, 0);
+	}));
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
+}
+
+} // namespace
+
+void test_voxel_lod_terrain_octree_streaming_meshing_collision() {
+	test_voxel_lod_terrain_streaming_meshing_collision(VoxelLodTerrain::STREAMING_SYSTEM_LEGACY_OCTREE);
+}
+
+void test_voxel_lod_terrain_clipbox_streaming_meshing_collision() {
+	test_voxel_lod_terrain_streaming_meshing_collision(VoxelLodTerrain::STREAMING_SYSTEM_CLIPBOX);
+}
+
+void test_voxel_lod_terrain_octree_edit_save_reload() {
+	test_voxel_lod_terrain_edit_save_reload(VoxelLodTerrain::STREAMING_SYSTEM_LEGACY_OCTREE);
+}
+
+void test_voxel_lod_terrain_clipbox_edit_save_reload() {
+	test_voxel_lod_terrain_edit_save_reload(VoxelLodTerrain::STREAMING_SYSTEM_CLIPBOX);
+}
+
+void test_voxel_lod_terrain_collisions_disabled() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	ScopedNode<VoxelLodTerrain> terrain(
+			create_voxel_lod_terrain(VoxelLodTerrain::STREAMING_SYSTEM_CLIPBOX, false, Ref<VoxelStream>())
+	);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 64, true);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		return terrain->get_mesh_block_info(surface_bpos, 0).has_mesh;
+	}));
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(surface_bpos, 0).has_collision_shape);
+}
+
+} // namespace zylann::voxel::tests
+
+#endif // VOXEL_ENABLE_SMOOTH_MESHING

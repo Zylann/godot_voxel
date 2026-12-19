@@ -36,6 +36,7 @@
 #endif
 
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
+#include "voxel/test_terrain.h"
 #include "voxel/test_transvoxel.h"
 #ifdef VOXEL_ENABLE_GPU
 #include "voxel/test_detail_rendering_gpu.h"
@@ -209,6 +210,17 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_graph_set_default_input_by_name);
 	VOXEL_TEST(test_voxel_graph_get_io_indices);
 	VOXEL_TEST(test_voxel_graph_xz_caching);
+#ifdef VOXEL_ENABLE_SMOOTH_MESHING
+	// Terrain node tests. They need an initialized SceneTree.
+	VOXEL_TEST(test_voxel_terrain_streaming_meshing_collision);
+	VOXEL_TEST(test_voxel_terrain_collisions_disabled);
+	VOXEL_TEST(test_voxel_terrain_edit_save_reload);
+	VOXEL_TEST(test_voxel_lod_terrain_octree_streaming_meshing_collision);
+	VOXEL_TEST(test_voxel_lod_terrain_clipbox_streaming_meshing_collision);
+	VOXEL_TEST(test_voxel_lod_terrain_octree_edit_save_reload);
+	VOXEL_TEST(test_voxel_lod_terrain_clipbox_edit_save_reload);
+	VOXEL_TEST(test_voxel_lod_terrain_collisions_disabled);
+#endif
 
 	print_line("------------ Voxel tests end -------------");
 }

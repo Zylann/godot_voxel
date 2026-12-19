@@ -100,6 +100,27 @@ protected:
 	bool _parent_visible = true;
 };
 
+// Snapshot of a mesh block's state. Internal, used by tests and debugging.
+struct VoxelMeshBlockInfo {
+	bool exists = false;
+	bool has_mesh = false;
+	bool visible = false;
+	bool has_collision_shape = false;
+	bool collision_enabled = false;
+};
+
+inline VoxelMeshBlockInfo get_mesh_block_info(const VoxelMeshBlock *block) {
+	VoxelMeshBlockInfo info;
+	if (block != nullptr) {
+		info.exists = true;
+		info.has_mesh = block->has_mesh();
+		info.visible = block->is_visible();
+		info.has_collision_shape = block->has_collision_shape();
+		info.collision_enabled = block->is_collision_enabled();
+	}
+	return info;
+}
+
 Ref<ConcavePolygonShape3D> make_collision_shape_from_mesher_output(
 		const VoxelMesher::Output &mesher_output,
 		const VoxelMesher &mesher

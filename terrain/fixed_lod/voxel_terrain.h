@@ -118,6 +118,8 @@ public:
 	bool try_set_block_data(Vector3i position, std::shared_ptr<VoxelBuffer> &voxel_data);
 
 	bool has_data_block(Vector3i position) const;
+	// Tests if all mesh blocks in the area have been meshed at least once (including blocks without a surface)
+	bool is_area_meshed(const Box3i &box_in_voxels) const;
 
 	void set_bounds(Box3i box);
 	Box3i get_bounds() const;
@@ -174,6 +176,7 @@ public:
 	void set_instancer(VoxelInstancer *instancer);
 #endif
 	void get_meshed_block_positions(StdVector<Vector3i> &out_positions) const;
+	VoxelMeshBlockInfo get_mesh_block_info(Vector3i bpos) const;
 	Array get_mesh_block_surface(Vector3i block_pos) const;
 
 	VolumeID get_volume_id() const override {
@@ -254,8 +257,6 @@ private:
 	bool try_get_paired_viewer_index(ViewerID id, size_t &out_i) const;
 
 	void notify_data_block_enter(const VoxelDataBlock &block, Vector3i bpos, ViewerID viewer_id);
-
-	bool is_area_meshed(const Box3i &box_in_voxels) const;
 
 #ifdef TOOLS_ENABLED
 	void process_debug_draw();
