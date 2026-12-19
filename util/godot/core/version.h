@@ -17,6 +17,11 @@
 #define GODOT_VERSION_MINOR VERSION_MINOR
 #endif
 
+// Module builds support Godot 4.7 and later. Version guards for older versions have been removed.
+#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR < 7
+#error "The voxel module requires Godot 4.7 or later."
+#endif
+
 #elif defined(ZN_GODOT_EXTENSION)
 
 // Note, in early versions of GodotCpp, this header might not exist
