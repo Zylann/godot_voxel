@@ -617,7 +617,7 @@ void VoxelGraphFunction::set_expression_node_inputs(uint32_t node_id, PackedStri
 	ERR_FAIL_COND(node->type_id != NODE_EXPRESSION);
 	for (int i = 0; i < input_names.size(); ++i) {
 		const String input_name = input_names[i];
-		ERR_FAIL_COND(!input_name.is_valid_identifier());
+		ERR_FAIL_COND(!input_name.is_valid_ascii_identifier());
 	}
 	ERR_FAIL_COND(has_duplicate(input_names));
 	for (unsigned int i = 0; i < node->inputs.size(); ++i) {

@@ -108,7 +108,14 @@ void ZN_EditorPropertyAABBMinMax::setup(
 		_spinboxes[i]->set_min(p_min);
 		_spinboxes[i]->set_max(p_max);
 		_spinboxes[i]->set_step(p_step);
+#if defined(ZN_GODOT)
+		// `set_hide_slider` is deprecated since Godot 4.6
+		_spinboxes[i]->set_control_state(
+				p_no_slider ? EditorSpinSlider::CONTROL_STATE_HIDE : EditorSpinSlider::CONTROL_STATE_DEFAULT
+		);
+#else
 		_spinboxes[i]->set_hide_slider(p_no_slider);
+#endif
 		_spinboxes[i]->set_allow_greater(true);
 		_spinboxes[i]->set_allow_lesser(true);
 		_spinboxes[i]->set_suffix(p_suffix);
