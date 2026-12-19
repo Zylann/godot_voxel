@@ -5,6 +5,10 @@
 #include "../../edition/voxel_tool.h"
 #include "../../engine/voxel_engine.h"
 #include "../../generators/simple/voxel_generator_flat.h"
+#include "../../meshers/blocky/voxel_blocky_library.h"
+#include "../../meshers/blocky/voxel_blocky_model_cube.h"
+#include "../../meshers/blocky/voxel_blocky_model_empty.h"
+#include "../../meshers/blocky/voxel_mesher_blocky.h"
 #include "../../meshers/transvoxel/voxel_mesher_transvoxel.h"
 #include "../../storage/voxel_data.h"
 #include "../../streams/voxel_stream_memory.h"
@@ -120,6 +124,39 @@ Ref<VoxelGeneratorFlat> create_flat_generator() {
 	generator.instantiate();
 	generator->set_height(SURFACE_HEIGHT);
 	return generator;
+}
+
+// Blocky terrain: cubes below the surface height, with shadow occluders on the bottom side of mesh blocks. The mesh
+// block at Y = 0 has a visible top surface, and its bottom side is fully covered by cubes, so it gets an occluder.
+Ref<VoxelGeneratorFlat> create_flat_blocky_generator() {
+	Ref<VoxelGeneratorFlat> generator;
+	generator.instantiate();
+	generator->set_channel(VoxelBuffer::CHANNEL_TYPE);
+	generator->set_voxel_type(1);
+	generator->set_height(SURFACE_HEIGHT);
+	return generator;
+}
+
+Ref<VoxelMesherBlocky> create_blocky_mesher_with_shadow_occluders() {
+	Ref<VoxelBlockyLibrary> library;
+	library.instantiate();
+	{
+		Ref<VoxelBlockyModelEmpty> air;
+		air.instantiate();
+		library->add_model(air);
+	}
+	{
+		Ref<VoxelBlockyModelCube> cube;
+		cube.instantiate();
+		library->add_model(cube);
+	}
+	library->bake();
+
+	Ref<VoxelMesherBlocky> mesher;
+	mesher.instantiate();
+	mesher->set_library(library);
+	mesher->set_shadow_occluder_side(VoxelMesherBlocky::SIDE_NEGATIVE_Y, true);
+	return mesher;
 }
 
 Ref<VoxelMesherTransvoxel> create_mesher() {
@@ -318,6 +355,32 @@ void test_voxel_terrain_edit_save_reload() {
 	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
 }
 
+void test_voxel_terrain_blocky_shadow_occluder() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	VoxelTerrain *terrain_node = memnew(VoxelTerrain);
+	terrain_node->set_generator(create_flat_blocky_generator());
+	terrain_node->set_mesher(create_blocky_mesher_with_shadow_occluders());
+	terrain_node->set_max_view_distance(64);
+	ScopedNode<VoxelTerrain> terrain(terrain_node);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 32, false);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const bool meshed = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos);
+		return info.has_mesh && info.has_shadow_occluder;
+	});
+	ZN_TEST_ASSERT_MSG(meshed, "Blocky mesh block did not get a mesh and a shadow occluder in time");
+	// Air above has neither
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(0, 2, 0)).has_shadow_occluder);
+
+	viewer.set_position(FAR_AWAY_POSITION);
+	ZN_TEST_ASSERT(run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		return !terrain->get_mesh_block_info(surface_bpos).exists;
+	}));
+}
+
 // VoxelLodTerrain
 
 namespace {
@@ -482,6 +545,26 @@ void test_voxel_lod_terrain_collisions_disabled() {
 		return terrain->get_mesh_block_info(surface_bpos, 0).has_mesh;
 	}));
 	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(surface_bpos, 0).has_collision_shape);
+}
+
+void test_voxel_lod_terrain_blocky_shadow_occluder() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	VoxelLodTerrain *terrain_node = memnew(VoxelLodTerrain);
+	terrain_node->set_generator(create_flat_blocky_generator());
+	terrain_node->set_mesher(create_blocky_mesher_with_shadow_occluders());
+	terrain_node->set_lod_count(2);
+	terrain_node->set_view_distance(64);
+	ScopedNode<VoxelLodTerrain> terrain(terrain_node);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 64, false);
+
+	const Vector3i surface_bpos(0, 0, 0);
+	const bool meshed = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos, 0);
+		return info.has_mesh && info.has_shadow_occluder && info.visible;
+	});
+	ZN_TEST_ASSERT_MSG(meshed, "Blocky LOD mesh block did not get a mesh and a shadow occluder in time");
 }
 
 } // namespace zylann::voxel::tests

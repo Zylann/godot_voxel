@@ -30,6 +30,7 @@
 #include "../../util/profiling_clock.h"
 #include "../../util/string/format.h"
 #include "../../util/tasks/async_dependency_tracker.h"
+#include "../mesh_block_lifecycle.h"
 #include "../voxel_data_block_enter_info.h"
 #include "../voxel_save_completion_tracker.h"
 #include "voxel_terrain_multiplayer_synchronizer.h"
@@ -1964,7 +1965,7 @@ void VoxelTerrain::process_meshing() {
 	// String::num(_block_update_queue.size()));
 }
 
-void VoxelTerrain::apply_mesh_update(const VoxelEngine::BlockMeshOutput &ob) {
+void VoxelTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 	ZN_PROFILE_SCOPE();
 	// print_line(String("DDD receive {0}").format(varray(ob.position.to_vec3())));
 
@@ -1990,36 +1991,11 @@ void VoxelTerrain::apply_mesh_update(const VoxelEngine::BlockMeshOutput &ob) {
 		return;
 	}
 
-	Ref<ArrayMesh> mesh;
-	Ref<Mesh> shadow_occluder_mesh;
-	StdVector<uint16_t> material_indices;
+	MeshBlockMeshes meshes;
 	if (ob.visual_was_required) {
-		if (ob.has_mesh_resource) {
-			// The mesh was already built as part of the threaded task
-			mesh = ob.mesh;
-			shadow_occluder_mesh = ob.shadow_occluder_mesh;
-			// It can be empty
-			material_indices = std::move(ob.mesh_material_indices);
-		} else {
-			// Can't build meshes in threads, do it here
-			material_indices.clear();
-			mesh = build_mesh(
-					to_span_const(ob.surfaces.surfaces),
-					ob.surfaces.primitive_type,
-					ob.surfaces.mesh_flags,
-					material_indices
-			);
-			shadow_occluder_mesh = build_mesh(ob.surfaces.shadow_occluder);
-		}
+		meshes = build_mesh_block_meshes(ob, **_mesher);
 	}
-	if (mesh.is_valid()) {
-		const unsigned int surface_count = mesh->get_surface_count();
-		for (unsigned int surface_index = 0; surface_index < surface_count; ++surface_index) {
-			const unsigned int material_index = material_indices[surface_index];
-			Ref<Material> material = _mesher->get_material_by_index(material_index);
-			mesh->surface_set_material(surface_index, material);
-		}
-	}
+	Ref<ArrayMesh> &mesh = meshes.mesh;
 
 	if (mesh.is_null() && block->has_mesh()) {
 		// No surface anymore in this block
@@ -2047,9 +2023,8 @@ void VoxelTerrain::apply_mesh_update(const VoxelEngine::BlockMeshOutput &ob) {
 	}
 
 #ifdef TOOLS_ENABLED
-	const RenderingServerEnums::ShadowCastingSetting shadow_occluder_mode = _debug_draw_shadow_occluders
-			? RenderingServerEnums::SHADOW_CASTING_SETTING_ON
-			: RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
+	const RenderingServerEnums::ShadowCastingSetting shadow_occluder_mode =
+			get_shadow_occluder_mode(_debug_draw_shadow_occluders);
 #endif
 
 	block->set_mesh(
@@ -2057,7 +2032,7 @@ void VoxelTerrain::apply_mesh_update(const VoxelEngine::BlockMeshOutput &ob) {
 			get_gi_mode(),
 			static_cast<RenderingServerEnums::ShadowCastingSetting>(get_shadow_casting()),
 			get_render_layers_mask(),
-			shadow_occluder_mesh
+			meshes.shadow_occluder_mesh
 #ifdef TOOLS_ENABLED
 			,
 			shadow_occluder_mode
@@ -2071,23 +2046,9 @@ void VoxelTerrain::apply_mesh_update(const VoxelEngine::BlockMeshOutput &ob) {
 	const bool gen_collisions = _generate_collisions && block->collision_viewers.get() > 0;
 	if (gen_collisions) {
 		Ref<Shape3D> collision_shape = make_collision_shape_from_mesher_output(ob.surfaces, **_mesher);
-
-		bool debug_collisions = false;
-		if (is_inside_tree()) {
-			const SceneTree *scene_tree = get_tree();
-#if DEBUG_ENABLED
-			if (collision_shape.is_valid()) {
-				const Color debug_color = zylann::godot::get_shape_3d_default_color(*scene_tree);
-				zylann::godot::set_shape_3d_debug_color(**collision_shape, debug_color);
-			}
-#endif
-			debug_collisions = scene_tree->is_debugging_collisions_hint();
-		}
-
-		block->set_collision_shape(collision_shape, debug_collisions, this, _collision_margin);
-
-		block->set_collision_layer(_collision_layer);
-		block->set_collision_mask(_collision_mask);
+		set_mesh_block_collision_shape(
+				*block, collision_shape, *this, { _collision_margin, _collision_layer, _collision_mask }
+		);
 	}
 
 	block->set_visible(block->mesh_viewers.get() > 0);
@@ -2241,14 +2202,8 @@ void VoxelTerrain::debug_set_draw_shadow_occluders(bool enable) {
 		return;
 	}
 	_debug_draw_shadow_occluders = enable;
-	const RenderingServerEnums::ShadowCastingSetting mode = enable
-			? RenderingServerEnums::SHADOW_CASTING_SETTING_ON
-			: RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
-	_mesh_map.for_each_block([mode](VoxelMeshBlockVT &block) {
-		if (block.shadow_occluder.is_valid()) {
-			block.shadow_occluder.set_cast_shadows_setting(mode);
-		}
-	});
+	const RenderingServerEnums::ShadowCastingSetting mode = get_shadow_occluder_mode(enable);
+	_mesh_map.for_each_block([mode](VoxelMeshBlockVT &block) { block.set_shadow_occluder_mode(mode); });
 #endif
 }
 
