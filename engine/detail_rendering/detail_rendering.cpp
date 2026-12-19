@@ -197,92 +197,102 @@ void query_sdf_with_edits(
 ) {
 	ZN_PROFILE_SCOPE();
 
-	VoxelDataGrid::LockRead rlock(grid);
+	// Each query point interpolates 8 voxels. Edited voxels are read from the grid, the others are generated. All
+	// voxels to generate across the whole query are gathered first, so the generator and modifiers run once in bulk
+	// instead of once per point.
+	static thread_local StdVector<float> tls_sd_samples;
+	static thread_local StdVector<float> tls_x_gen;
+	static thread_local StdVector<float> tls_y_gen;
+	static thread_local StdVector<float> tls_z_gen;
+	static thread_local StdVector<uint32_t> tls_i_gen;
+	static thread_local StdVector<float> tls_gen_samples;
 
-	for (unsigned int query_index = 0; query_index < query_sdf_buffer.size(); ++query_index) {
-		const Vector3 posf(query_x_buffer[query_index], query_y_buffer[query_index], query_z_buffer[query_index]);
+	const unsigned int query_count = query_sdf_buffer.size();
+	const VoxelBuffer::ChannelId channel = VoxelBuffer::CHANNEL_SDF;
 
-		// TODO Optimize: broaden the amount of samples done at once to benefit more from bulk processing
-		// Attempting to evaluate multiple values at once when possible: 8 samples for cube of linear interpolation
-		FixedArray<float, 8> sd_samples;
-		FixedArray<float, 8> x_gen;
-		FixedArray<float, 8> y_gen;
-		FixedArray<float, 8> z_gen;
-		FixedArray<uint8_t, 8> i_gen;
-		unsigned int gen_count = 0;
+	StdVector<float> &sd_samples = tls_sd_samples;
+	StdVector<float> &x_gen = tls_x_gen;
+	StdVector<float> &y_gen = tls_y_gen;
+	StdVector<float> &z_gen = tls_z_gen;
+	StdVector<uint32_t> &i_gen = tls_i_gen;
+	sd_samples.resize(query_count * 8);
+	x_gen.clear();
+	y_gen.clear();
+	z_gen.clear();
+	i_gen.clear();
 
-		const VoxelBuffer::ChannelId channel = VoxelBuffer::CHANNEL_SDF;
+	// Gather samples from edited voxels, and list the ones to generate
+	{
+		ZN_PROFILE_SCOPE_NAMED("Gather edited samples");
+		// The grid is locked once for the whole query
+		VoxelDataGrid::LockRead rlock(grid);
 
-		const Vector3i posi0 = math::floor_to_int(posf);
-		unsigned int i = 0;
+		for (unsigned int query_index = 0; query_index < query_count; ++query_index) {
+			const Vector3 posf(query_x_buffer[query_index], query_y_buffer[query_index], query_z_buffer[query_index]);
+			const Vector3i posi0 = math::floor_to_int(posf);
+			uint32_t sample_index = query_index * 8;
 
-		// Gather 8 samples from edited voxels
-		{
-			ZN_PROFILE_SCOPE();
 			for (int z = 0; z < 2; ++z) {
 				for (int y = 0; y < 2; ++y) {
 					for (int x = 0; x < 2; ++x) {
 						const Vector3i posi = posi0 + Vector3i(x, y, z);
-						// TODO Optimize: instead of locking for individual samples, lock the area with a spatial lock
-						//      (because we can't lock multiple blocks at once otherwise it causes deadlocks)
 						// TODO Optimize: the grid could be told to gather raw channels so we get direct access
-						//      (requires the former optimization)
-						if (!grid.try_get_voxel_f(posi, sd_samples[i], channel)) {
+						if (!grid.try_get_voxel_f(posi, sd_samples[sample_index], channel)) {
 							// Not edited, add to the list of voxels to generate
-							x_gen[gen_count] = posi.x;
-							y_gen[gen_count] = posi.y;
-							z_gen[gen_count] = posi.z;
-							i_gen[gen_count] = i;
-							++gen_count;
+							x_gen.push_back(posi.x);
+							y_gen.push_back(posi.y);
+							z_gen.push_back(posi.z);
+							i_gen.push_back(sample_index);
 						}
-						++i;
+						++sample_index;
 					}
 				}
 			}
 		}
+	}
 
-		// Complete samples with generator. Note, these samples are not scaled since we are working with floats instead
-		// of encoded buffer values.
-		if (gen_count > 0) {
-			ZN_PROFILE_SCOPE();
-			FixedArray<float, 8> gen_samples;
+	// Complete samples with generator. Note, these samples are not scaled since we are working with floats instead
+	// of encoded buffer values.
+	if (i_gen.size() > 0) {
+		ZN_PROFILE_SCOPE_NAMED("Generate missing samples");
+		StdVector<float> &gen_samples = tls_gen_samples;
+		gen_samples.resize(i_gen.size());
 
-			generator.generate_series(
-					to_span(x_gen, gen_count),
-					to_span(y_gen, gen_count),
-					to_span(z_gen, gen_count),
-					channel,
-					to_span(gen_samples, gen_count),
-					query_min_pos,
-					query_max_pos
-			);
+		generator.generate_series(
+				to_span(x_gen),
+				to_span(y_gen),
+				to_span(z_gen),
+				channel,
+				to_span(gen_samples),
+				query_min_pos,
+				query_max_pos
+		);
 
 #ifdef VOXEL_ENABLE_MODIFIERS
-			modifiers.apply(
-					to_span(x_gen, gen_count),
-					to_span(y_gen, gen_count),
-					to_span(z_gen, gen_count),
-					to_span(gen_samples, gen_count),
-					query_min_pos,
-					query_max_pos
-			);
+		modifiers.apply(
+				to_span(x_gen), to_span(y_gen), to_span(z_gen), to_span(gen_samples), query_min_pos, query_max_pos
+		);
 #endif
 
-			for (unsigned int j = 0; j < gen_count; ++j) {
-				sd_samples[i_gen[j]] = gen_samples[j];
-			}
+		for (unsigned int j = 0; j < i_gen.size(); ++j) {
+			sd_samples[i_gen[j]] = gen_samples[j];
 		}
+	}
 
-		// Interpolate
+	// Interpolate
+	for (unsigned int query_index = 0; query_index < query_count; ++query_index) {
+		const Vector3 posf(query_x_buffer[query_index], query_y_buffer[query_index], query_z_buffer[query_index]);
+		const float *samples = sd_samples.data() + query_index * 8;
+
 		const float sd_interp = math::interpolate_trilinear(
-				sd_samples[0],
-				sd_samples[1],
-				sd_samples[5],
-				sd_samples[4],
-				sd_samples[2],
-				sd_samples[3],
-				sd_samples[7],
-				sd_samples[6],
+				samples[0],
+				samples[1],
+				samples[5],
+				samples[4],
+				samples[2],
+				samples[3],
+				samples[7],
+				samples[6],
 				math::fract(posf)
 		);
 
