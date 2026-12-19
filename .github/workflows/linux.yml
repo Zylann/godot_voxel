@@ -21,80 +21,15 @@ jobs:
     strategy:
       matrix:
         include:
-          # --- Check past and future Godot versions ---
+          # --- Check the oldest supported and the next Godot versions ---
+          # Module builds support Godot 4.7 and later.
 
-          - name: 4.0 Editor
+          - name: 4.7 Editor
             precision: single
             target: editor
             production: no
             executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.0"
-            # TODO Had to downgrade to less warnings because Godot 4.0 raises warnings in GCC 13.
-            # To fix this we would have to cherry-pick 41890ff9c3028d3b05d993f8f7ec42c346824304 to the 4.0 branch.
-            # There might be other issues cropping up, since there doesn't seem to be an official CI checking this.
-            warnings: all
-            werror: yes
-
-          - name: 4.1 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.1"
-            warnings: extra
-            werror: yes
-
-          - name: 4.2 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.2"
-            warnings: extra
-            # TODO Had to turn off warning as errors, even though it worked in the past.
-            # Downgrading warnings to `all` or `moderate` did not fix it.
-            # Something in Godot 4.2, or in the version of GCC in the buildroot, has changed causing this to happen:
-            # drivers/gles3/storage/texture_storage.cpp:1513:31: error: 'void* memset(void*, int, size_t)' 
-            #     specified bound between 18446744065119617024 and 18446744073709551612 exceeds maximum object size 
-            #     [-Werror=stringop-overflow=]
-            #     memset(v_offsets, 0, sizeof(int) * base_size);
-            #     ~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-            # Looking at the code, I could not find what's wrong.
-            werror: no
-
-          - name: 4.3 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.3"
-            warnings: extra
-            werror: yes
-
-          - name: 4.4 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.4"
-            warnings: extra
-            werror: yes
-
-          - name: 4.5 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.5"
-            warnings: extra
-            werror: yes
-
-          - name: 4.6 Editor
-            precision: single
-            target: editor
-            production: no
-            executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.6"
+            godot_base_branch: "4.7.2-stable"
             warnings: extra
             werror: yes
 
@@ -109,30 +44,30 @@ jobs:
 
           # --- Builds with artifacts ---
 
-          - name: 4.7 Editor
+          - name: 4.8 Editor
             precision: single
             target: editor
             production: yes
             executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 
-          - name: 4.7 Template
+          - name: 4.8 Template
             precision: single
             target: template_release
             production: yes
             executable_name: godot.linuxbsd.template_release.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 
-          - name: 4.7 Editor Float64
+          - name: 4.8 Editor Float64
             precision: double
             target: editor
             production: yes
             executable_name: godot.linuxbsd.editor.double.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 
