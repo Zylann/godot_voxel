@@ -52,6 +52,11 @@ float VoxelVoxSceneImporter::_zn_get_priority() const {
 	return 1.0;
 }
 
+int VoxelVoxSceneImporter::_zn_get_format_version() const {
+	// 1: output changed by the code audit fixes to .vox loading and the cubes mesher. Reimports older assets.
+	return 1;
+}
+
 int VoxelVoxSceneImporter::_zn_get_import_order() const {
 	return IMPORT_ORDER_SCENE;
 }

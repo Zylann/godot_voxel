@@ -91,6 +91,10 @@ bool ZN_EditorImportPlugin::can_import_threaded() const {
 	return _zn_can_import_threaded();
 }
 
+int ZN_EditorImportPlugin::get_format_version() const {
+	return _zn_get_format_version();
+}
+
 #elif defined(ZN_GODOT_EXTENSION)
 
 String ZN_EditorImportPlugin::_get_importer_name() const {
@@ -185,6 +189,10 @@ bool ZN_EditorImportPlugin::_can_import_threaded() const {
 	return _zn_can_import_threaded();
 }
 
+int32_t ZN_EditorImportPlugin::_get_format_version() const {
+	return _zn_get_format_version();
+}
+
 #endif
 
 String ZN_EditorImportPlugin::_zn_get_importer_name() const {
@@ -261,6 +269,10 @@ bool ZN_EditorImportPlugin::_zn_can_import_threaded() const {
 	// According to docs
 	// https://docs.godotengine.org/en/stable/classes/class_editorimportplugin.html#class-editorimportplugin-private-method-can-import-threaded
 	return true;
+}
+
+int ZN_EditorImportPlugin::_zn_get_format_version() const {
+	return 0;
 }
 
 } // namespace zylann::godot
