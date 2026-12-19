@@ -32,6 +32,19 @@
 #define ZN_PROFILE_MESSAGE(message) TracyMessageL(message)
 #define ZN_PROFILE_MESSAGE_DYN(message, size) TracyMessage(message, size)
 
+#elif defined(ZN_GODOT) && (defined(GODOT_USE_PERFETTO) || defined(GODOT_USE_INSTRUMENTS))
+
+// The engine was built with another profiler Godot supports (`profiler=perfetto` or `profiler=instruments`).
+// Forward zones to it. Plots, messages and thread names have no equivalent there.
+// `__func__` is a static array, which Perfetto accepts as a static string.
+#define ZN_PROFILE_SCOPE() GodotProfileZone(__func__)
+#define ZN_PROFILE_SCOPE_NAMED(name) GodotProfileZone(name)
+#define ZN_PROFILE_MARK_FRAME()
+#define ZN_PROFILE_PLOT(name, number)
+#define ZN_PROFILE_MESSAGE(message)
+#define ZN_PROFILE_MESSAGE_DYN(message, size)
+#define ZN_PROFILE_SET_THREAD_NAME(name)
+
 #else
 
 #define ZN_PROFILE_SCOPE()
