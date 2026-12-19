@@ -557,18 +557,25 @@ void RenderDetailTextureGPUTask::prepare(GPUTaskContext &ctx) {
 	// Final result should be in image0.
 
 	rd.compute_list_end();
+
+	_texture_download_slot = ctx.request_texture_download(_normalmap_texture0_rid, 0);
+	_texture_download_requested = true;
 }
 
-PackedByteArray RenderDetailTextureGPUTask::collect_texture_and_cleanup(
-		RenderingDevice &rd,
-		GPUStorageBufferPool &storage_buffer_pool
-) {
+PackedByteArray RenderDetailTextureGPUTask::collect_texture_and_cleanup(GPUTaskContext &ctx) {
 	ZN_PROFILE_SCOPE();
 
-	// TODO This is incredibly slow and should not happen in the first place.
+	RenderingDevice &rd = ctx.rendering_device;
+	GPUStorageBufferPool &storage_buffer_pool = ctx.storage_buffer_pool;
+
+	// TODO This should not happen in the first place.
 	// But due to how Godot is designed right now, it is not possible to create a texture from the output of a compute
 	// shader without first downloading it back to RAM...
-	PackedByteArray texture_data = rd.texture_get_data(_normalmap_texture0_rid, 0);
+	// The download was requested in `prepare` and completed when the runner synced with the device.
+	PackedByteArray texture_data;
+	if (_texture_download_requested) {
+		texture_data = ctx.take_downloaded_data(_texture_download_slot);
+	}
 
 	{
 		ZN_PROFILE_SCOPE_NAMED("Cleanup");
@@ -631,7 +638,7 @@ void RenderDetailTextureGPUTask::collect(GPUTaskContext &ctx) {
 	ZN_PROFILE_SCOPE();
 	ZN_DSTACK();
 
-	PackedByteArray texture_data = collect_texture_and_cleanup(ctx.rendering_device, ctx.storage_buffer_pool);
+	PackedByteArray texture_data = collect_texture_and_cleanup(ctx);
 
 #ifdef VOXEL_TESTS
 	if (testing_output != nullptr) {

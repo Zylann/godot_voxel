@@ -79,9 +79,12 @@ public:
 	void collect(GPUTaskContext &ctx) override;
 
 	// Exposed for testing
-	PackedByteArray collect_texture_and_cleanup(RenderingDevice &rd, GPUStorageBufferPool &storage_buffer_pool);
+	PackedByteArray collect_texture_and_cleanup(GPUTaskContext &ctx);
 
 private:
+	unsigned int _texture_download_slot = 0;
+	bool _texture_download_requested = false;
+
 	RID _normalmap_texture0_rid;
 	RID _normalmap_texture1_rid;
 

@@ -46,8 +46,7 @@ struct GPUTaskContext {
 	const BaseGPUResources &base_resources;
 
 	// Buffer shared by multiple tasks in the current batch.
-	// It will be downloaded in one go before collection, which is faster than downloading multiple individual buffers,
-	// due to Godot's API only exposing blocking calls.
+	// It will be downloaded in one go before collection, which is faster than downloading multiple individual buffers.
 	unsigned int shared_output_buffer_begin = 0; // In bytes
 	unsigned int shared_output_buffer_size = 0; // In bytes
 	RID shared_output_buffer_rid;
@@ -55,6 +54,16 @@ struct GPUTaskContext {
 
 	GPUTaskContext(RenderingDevice &rd, GPUStorageBufferPool &sb_pool, const BaseGPUResources &br) :
 			rendering_device(rd), storage_buffer_pool(sb_pool), base_resources(br) {}
+
+	// Asynchronous downloads, to request during `prepare` after the work producing the data has been recorded.
+	// They complete during the batch's single sync with the device, instead of each blocking download stalling the
+	// device again (Godot 4.4+ API). Returns a slot to pass to `take_downloaded_data` during `collect`.
+	unsigned int request_buffer_download(RID buffer_rid, unsigned int offset_bytes, unsigned int size_bytes);
+	unsigned int request_texture_download(RID texture_rid, unsigned int layer);
+	// Returns an empty array if the download failed.
+	PackedByteArray take_downloaded_data(unsigned int slot);
+	// Forgets all downloads. Called by the runner after each batch.
+	static void clear_downloads();
 };
 
 class IGPUTask {
