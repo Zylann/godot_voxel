@@ -1,0 +1,17 @@
+#ifndef VOXEL_TEST_TERRAIN_H
+#define VOXEL_TEST_TERRAIN_H
+
+namespace zylann::voxel::tests {
+
+void test_voxel_terrain_streaming_meshing_collision();
+void test_voxel_terrain_collisions_disabled();
+void test_voxel_terrain_edit_save_reload();
+void test_voxel_lod_terrain_octree_streaming_meshing_collision();
+void test_voxel_lod_terrain_clipbox_streaming_meshing_collision();
+void test_voxel_lod_terrain_octree_edit_save_reload();
+void test_voxel_lod_terrain_clipbox_edit_save_reload();
+void test_voxel_lod_terrain_collisions_disabled();
+
+} // namespace zylann::voxel::tests
+
+#endif // VOXEL_TEST_TERRAIN_H

@@ -3096,6 +3096,11 @@ Dictionary VoxelLodTerrain::debug_get_data_block_info(Vector3 fbpos, int lod_ind
 	return d;
 }
 
+VoxelMeshBlockInfo VoxelLodTerrain::get_mesh_block_info(Vector3i bpos, unsigned int lod_index) const {
+	ZN_ASSERT_RETURN_V(lod_index < static_cast<unsigned int>(get_lod_count()), VoxelMeshBlockInfo());
+	return zylann::voxel::get_mesh_block_info(_mesh_maps_per_lod[lod_index].get_block(bpos));
+}
+
 Dictionary VoxelLodTerrain::debug_get_mesh_block_info(Vector3 fbpos, int lod_index) const {
 	Dictionary d;
 	ERR_FAIL_COND_V(lod_index < 0, d);

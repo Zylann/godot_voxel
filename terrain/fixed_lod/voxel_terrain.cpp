@@ -643,6 +643,10 @@ void VoxelTerrain::get_meshed_block_positions(StdVector<Vector3i> &out_positions
 	});
 }
 
+VoxelMeshBlockInfo VoxelTerrain::get_mesh_block_info(Vector3i bpos) const {
+	return zylann::voxel::get_mesh_block_info(_mesh_map.get_block(bpos));
+}
+
 // This function is primarily intended for editor use cases at the moment.
 // It will be slower than using the instancing generation events,
 // because it has to query VisualServer, which then allocates and decodes vertex buffers (assuming they are cached).

@@ -218,6 +218,7 @@ def get_sources(env, is_editor_build):
 
         if tests_enabled:
             sources += [
+                "tests/voxel/test_terrain.cpp",
                 "tests/voxel/test_transvoxel.cpp"
             ]
 
