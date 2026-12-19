@@ -2,11 +2,11 @@
 #define ZN_SPATIAL_LOCK_2D_H
 
 #include "../containers/std_vector.h"
+#include "../errors.h"
 #include "../math/box_bounds_2i.h"
-#include "mutex.h"
-#include "semaphore.h"
-#include "short_lock.h"
 #include "thread.h"
+#include <condition_variable>
+#include <mutex>
 
 #ifdef TOOLS_ENABLED
 #define ZN_SPATIAL_LOCK_2D_CHECKS
@@ -14,11 +14,11 @@
 
 namespace zylann::voxel {
 
-// TODO Use template? This is a litteral copy paste from the 3D version with 2 instead of 3.
+// TODO Use template? This is a copy of the 3D version with 2 instead of 3.
 
-// Locking on a large 2D data structure can be done with this, instead of putting RWLocks on every chunk or
-// every node. This also reduces the amount of required mutexes considerably (that matters on some platforms with
-// low limits).
+// Locking on a large voxel data structure can be done with this, instead of putting RWLocks on every chunk or
+// every octree node. This also reduces the amount of required mutexes considerably (that matters on some platforms with
+// low limits; it also reduces memory usage, as mutex implementations can occupy a lot of bytes).
 //
 // Some methods allow to `try` locking areas. They should be used in contextes where blocking is worse than
 // delaying operations. Such contextes may then postpone their work, or cancel it. If that's not possible, then it
@@ -48,25 +48,28 @@ public:
 	}
 
 	bool try_lock_read(const BoxBounds2i &box) {
-		_boxes_mutex.lock();
-		if (can_lock_for_read(box)) {
-			_boxes.push_back(Box{ box, MODE_READ,
+		std::lock_guard<std::mutex> lock(_boxes_mutex);
 #ifdef ZN_SPATIAL_LOCK_2D_CHECKS
-					Thread::get_caller_id()
+		ZN_ASSERT_RETURN_V_MSG(!is_held_by_caller(), false, "Locking two areas from the same threads is not allowed");
 #endif
-			});
-			_boxes_mutex.unlock();
+		if (can_lock_for_read(box)) {
+			add_box(box, MODE_READ);
 			return true;
-		} else {
-			_boxes_mutex.unlock();
-			return false;
 		}
+		return false;
 	}
 
 	void lock_read(const BoxBounds2i &box) {
-		while (try_lock_read(box) == false) {
-			_semaphore.wait();
+		std::unique_lock<std::mutex> lock(_boxes_mutex);
+#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
+		check_not_held_by_caller();
+#endif
+		if (!can_lock_for_read(box)) {
+			++_waiter_count;
+			_condition.wait(lock, [this, &box]() { return can_lock_for_read(box); });
+			--_waiter_count;
 		}
+		add_box(box, MODE_READ);
 	}
 
 	inline void unlock_read(const BoxBounds2i &box) {
@@ -74,25 +77,28 @@ public:
 	}
 
 	bool try_lock_write(const BoxBounds2i &box) {
-		_boxes_mutex.lock();
-		if (can_lock_for_write(box)) {
-			_boxes.push_back(Box{ box, MODE_WRITE,
+		std::lock_guard<std::mutex> lock(_boxes_mutex);
 #ifdef ZN_SPATIAL_LOCK_2D_CHECKS
-					Thread::get_caller_id()
+		ZN_ASSERT_RETURN_V_MSG(!is_held_by_caller(), false, "Locking two areas from the same threads is not allowed");
 #endif
-			});
-			_boxes_mutex.unlock();
+		if (can_lock_for_write(box)) {
+			add_box(box, MODE_WRITE);
 			return true;
-		} else {
-			_boxes_mutex.unlock();
-			return false;
 		}
+		return false;
 	}
 
 	void lock_write(const BoxBounds2i &box) {
-		while (try_lock_write(box) == false) {
-			_semaphore.wait();
+		std::unique_lock<std::mutex> lock(_boxes_mutex);
+#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
+		check_not_held_by_caller();
+#endif
+		if (!can_lock_for_write(box)) {
+			++_waiter_count;
+			_condition.wait(lock, [this, &box]() { return can_lock_for_write(box); });
+			--_waiter_count;
 		}
+		add_box(box, MODE_WRITE);
 	}
 
 	inline void unlock_write(const BoxBounds2i &box) {
@@ -100,7 +106,7 @@ public:
 	}
 
 	inline int get_locked_boxes_count() const {
-		ShortLockScope rlock(_boxes_mutex);
+		std::lock_guard<std::mutex> lock(_boxes_mutex);
 		return _boxes.size();
 	}
 
@@ -147,49 +153,60 @@ public:
 	};
 
 private:
-	bool can_lock_for_read(const BoxBounds2i &box) {
+	// All private methods expect `_boxes_mutex` to be locked.
+
+	inline void add_box(const BoxBounds2i &box, Mode mode) {
+		_boxes.push_back(
+				Box{ box,
+					 mode,
 #ifdef ZN_SPATIAL_LOCK_2D_CHECKS
+					 Thread::get_caller_id()
+#endif
+				}
+		);
+	}
+
+#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
+	// Each thread can lock only one box at a time, otherwise there can be deadlocks depending on the order of
+	// locks. For example:
+	// - Thread 1 locks A
+	// - Thread 2 locks B
+	// - Thread 1 locks B, but blocks because it is already locked
+	// - Thread 2 locks A, but blocks because it is already locked:
+	//   This is a deadlock.
+	// Note: this is not true if threads only lock for reading, but if we didn't ever write we'd not use locks.
+	// Note: this is also not true if threads use `try_lock` instead!
+	bool is_held_by_caller() const {
 		const Thread::ID thread_id = Thread::get_caller_id();
+		for (const Box &existing_box : _boxes) {
+			if (existing_box.thread_id == thread_id) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// A blocking lock from a thread that already holds a box would wait for itself forever. Fail clearly instead.
+	void check_not_held_by_caller() const {
+		if (is_held_by_caller()) {
+			ZN_CRASH_MSG("Locking two areas from the same thread is not allowed, this would wait forever");
+		}
+	}
 #endif
 
-		for (unsigned int i = 0; i < _boxes.size(); ++i) {
-			const Box &existing_box = _boxes[i];
-#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
-			// Each thread can lock only one box at a time, otherwise there can be deadlocks depending on the order of
-			// locks. For example:
-			// - Thread 1 locks A
-			// - Thread 2 locks B
-			// - Thread 1 locks B, but blocks because it is already locked
-			// - Thread 2 locks A, but blocks because it is already locked:
-			//   This is a deadlock.
-			// Note: this is not true if threads only lock for reading, but if we didn't ever write we'd not use locks.
-			// Note: this is also not true if threads use `try_lock` instead!
-			ZN_ASSERT_RETURN_V_MSG(existing_box.thread_id != thread_id, false,
-					"Locking two areas from the same thread is not allowed");
-#endif
-			if (existing_box.bounds.intersects(box) && existing_box.mode == MODE_WRITE) {
+	bool can_lock_for_read(const BoxBounds2i &box) const {
+		for (const Box &existing_box : _boxes) {
+			if (existing_box.mode == MODE_WRITE && existing_box.bounds.intersects(box)) {
 				return false;
-				break;
 			}
 		}
 		return true;
 	}
 
-	bool can_lock_for_write(const BoxBounds2i &box) {
-#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
-		const Thread::ID thread_id = Thread::get_caller_id();
-#endif
-
-		for (unsigned int i = 0; i < _boxes.size(); ++i) {
-			const Box &existing_box = _boxes[i];
-
-#ifdef ZN_SPATIAL_LOCK_2D_CHECKS
-			ZN_ASSERT_RETURN_V_MSG(existing_box.thread_id != thread_id, false,
-					"Locking two areas from the same thread is not allowed");
-#endif
+	bool can_lock_for_write(const BoxBounds2i &box) const {
+		for (const Box &existing_box : _boxes) {
 			if (existing_box.bounds.intersects(box)) {
 				return false;
-				break;
 			}
 		}
 		return true;
@@ -198,11 +215,18 @@ private:
 	void remove_box(const BoxBounds2i &box, Mode mode);
 
 	void unlock(const BoxBounds2i &box, Mode mode) {
-		_boxes_mutex.lock();
-		remove_box(box, mode);
-		_boxes_mutex.unlock();
-		// Tell eventual waiting threads that they might be able to lock their box now.
-		_semaphore.post();
+		bool has_waiters;
+		{
+			std::lock_guard<std::mutex> lock(_boxes_mutex);
+			remove_box(box, mode);
+			has_waiters = _waiter_count > 0;
+		}
+		// Wake every waiter, since we don't know which of them wait on a box intersecting this one. Each re-checks its
+		// own box. There are few boxes and few waiters, so this is cheap, and unlike a counting semaphore, no wake-up
+		// is lost on the wrong waiter or accumulated while nobody waits.
+		if (has_waiters) {
+			_condition.notify_all();
+		}
 	}
 
 	// List of boxes currently locked.
@@ -210,12 +234,12 @@ private:
 	// there won't be many boxes to store.
 	StdVector<Box> _boxes;
 	// This mutex is supposed to be locked for very small periods of time, just to lookup, add or remove boxes.
-	// So we lock it even in `try_*` methods. The long-period locking states are the boxes themselves.
-	// Also it is not a recursive mutex for performance. Do not lock it again once you successfully locked it.
-	mutable ShortLock _boxes_mutex;
-	// This semaphore is waited for when a lock fails. It is posted everytime a box is unlocked, so any thread
-	// waiting for it may retry locking their box.
-	Semaphore _semaphore;
+	// The long-period locking states are the boxes themselves.
+	mutable std::mutex _boxes_mutex;
+	// Waited on when a blocking lock fails, and notified when a box is unlocked while threads wait.
+	std::condition_variable _condition;
+	// Number of threads waiting on `_condition`. Guarded by `_boxes_mutex`.
+	unsigned int _waiter_count = 0;
 };
 
 } // namespace zylann::voxel

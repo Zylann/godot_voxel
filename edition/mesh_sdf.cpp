@@ -207,13 +207,9 @@ bool find_sdf_sign_with_raycast(
 	if (selected_triangle == nullptr) {
 #if DEBUG_ENABLED
 		// This should usually not happen, unless `ref_triangle` is really perfectly parallel to the ray
-		static bool s_tri_not_found_error = false;
-		if (s_tri_not_found_error == false) {
-			s_tri_not_found_error = true;
-			ZN_PRINT_VERBOSE(
-					format("Could not find triangle by raycast, dp: {}", math::dot(get_normal(ref_triangle), ray_dir))
-			);
-		}
+		ZN_DO_ONCE(ZN_PRINT_VERBOSE(
+				format("Could not find triangle by raycast, dp: {}", math::dot(get_normal(ref_triangle), ray_dir))
+		));
 #endif
 		return false;
 	}

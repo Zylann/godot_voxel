@@ -3,6 +3,7 @@
 #include "../godot/classes/time.h"
 #include "../profiling.h"
 #include "../string/format.h"
+#include <algorithm>
 
 namespace zylann {
 
@@ -172,6 +173,7 @@ void ThreadedTaskRunner::thread_func(ThreadData &data) {
 	StdVector<TaskItem> tasks;
 	StdVector<TaskItem> postponed_tasks;
 	StdVector<IThreadedTask *> cancelled_tasks;
+	StdVector<TaskItem> newly_staged_tasks;
 
 	while (!data.stop) {
 		bool is_running_serial_task = false;
@@ -205,9 +207,25 @@ void ThreadedTaskRunner::thread_func(ThreadData &data) {
 				// Move tasks from the staging queue.
 				// Lock with minimal risk of blocking the main thread, it should be very short.
 				if (_staged_tasks_mutex.try_lock()) {
-					append_array(_tasks, _staged_tasks);
-					_staged_tasks.clear();
+					newly_staged_tasks.swap(_staged_tasks);
 					_staged_tasks_mutex.unlock();
+				}
+
+				if (newly_staged_tasks.size() > 0) {
+					ZN_PROFILE_SCOPE_NAMED("Insert staged tasks");
+					// Insert new tasks at their sorted position, instead of appending them at the end where they would
+					// be picked first regardless of their priority until the next periodic sort.
+					// `_tasks` stays sorted by cached priority between sorts, since picking removes in order.
+					for (TaskItem &item : newly_staged_tasks) {
+						item.cached_priority = item.task->get_priority();
+					}
+					SortArray<TaskItem, TaskComparator> sorter;
+					sorter.sort(newly_staged_tasks.data(), newly_staged_tasks.size());
+
+					const size_t old_size = _tasks.size();
+					append_array(_tasks, newly_staged_tasks);
+					newly_staged_tasks.clear();
+					std::inplace_merge(_tasks.begin(), _tasks.begin() + old_size, _tasks.end(), TaskComparator());
 				}
 
 				// Pick best tasks from the prioritized queue
@@ -238,12 +256,6 @@ void ThreadedTaskRunner::thread_func(ThreadData &data) {
 							}
 						}
 
-						struct TaskComparator {
-							inline bool operator()(const TaskItem &a, const TaskItem &b) const {
-								// Tasks with highest priority come last (easier pop back)
-								return a.cached_priority < b.cached_priority;
-							}
-						};
 						SortArray<TaskItem, TaskComparator> sorter;
 						sorter.sort(_tasks.data(), _tasks.size());
 

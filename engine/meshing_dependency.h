@@ -4,6 +4,7 @@
 #include "../generators/voxel_generator.h"
 #include "../meshers/voxel_mesher.h"
 #include "../util/memory/memory.h"
+#include <atomic>
 
 namespace zylann::voxel {
 
@@ -14,7 +15,8 @@ namespace zylann::voxel {
 struct MeshingDependency {
 	Ref<VoxelMesher> mesher;
 	Ref<VoxelGenerator> generator;
-	bool valid = true;
+	// Written by the main thread and read by worker threads
+	std::atomic_bool valid = { true };
 
 	static void reset(std::shared_ptr<MeshingDependency> &ref, Ref<VoxelMesher> mesher, Ref<VoxelGenerator> generator) {
 		if (ref != nullptr) {

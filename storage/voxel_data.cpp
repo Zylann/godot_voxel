@@ -358,50 +358,76 @@ void VoxelData::copy(
 		data_lod0.map.copy(min_pos, dst_buffer, channels_mask, with_metadata);
 
 	} else {
-		struct GenContext {
-			VoxelGenerator &generator;
-#ifdef VOXEL_ENABLE_MODIFIERS
-			const VoxelModifierStack &modifiers;
-#endif
-			Box3i voxel_bounds;
-		};
+		// Copy what is loaded while holding the map lock, but generate missing blocks after releasing it, so writers
+		// of the map (block loading, unloading, pre-generation) don't wait for the generator.
+		const VoxelDataMap &map = data_lod0.map;
+		const Vector3i max_pos = min_pos + dst_buffer.get_size();
+		const Vector3i min_block_pos = map.voxel_to_block(min_pos);
+		const Vector3i max_block_pos = map.voxel_to_block(max_pos - Vector3i(1, 1, 1)) + Vector3i(1, 1, 1);
 
-		GenContext gctx{ **generator,
-#ifdef VOXEL_ENABLE_MODIFIERS
-						 modifiers,
-#endif
-						 _bounds_in_voxels };
+		StdVector<Vector3i> missing_blocks;
+		{
+			RWLockRead rlock(data_lod0.map_lock);
+
+			Vector3i bpos;
+			for (bpos.z = min_block_pos.z; bpos.z < max_block_pos.z; ++bpos.z) {
+				for (bpos.x = min_block_pos.x; bpos.x < max_block_pos.x; ++bpos.x) {
+					for (bpos.y = min_block_pos.y; bpos.y < max_block_pos.y; ++bpos.y) {
+						const VoxelDataBlock *block = map.get_block(bpos);
+						if (block == nullptr || !block->has_voxels()) {
+							missing_blocks.push_back(bpos);
+						}
+					}
+				}
+			}
+
+			// Missing blocks are filled with defaults here, and overwritten with generated voxels below
+			map.copy(min_pos, dst_buffer, channels_mask, with_metadata);
+		}
 
 		// Note, when streaming is enabled and this intersects non-loaded areas, they will fallback on the generator.
 		// That's technically not correct as we don't really know what these areas should contain, they could have been
 		// edited. It may be useful for the caller to check first if the area is loaded. It would be better if all this
 		// could be done in a single transaction? Might need a proper transaction API eventually
 
-		RWLockRead rlock(data_lod0.map_lock);
-		data_lod0.map.copy(
-				min_pos,
-				dst_buffer,
-				channels_mask,
-				&gctx,
-				// Generate on the fly in areas where blocks aren't edited
-				[](void *callback_data, VoxelBuffer &voxels, Vector3i pos) {
-					// Suffixed with `2` because GCC warns it shadows a previous local...
-					GenContext *gctx2 = reinterpret_cast<GenContext *>(callback_data);
-					if (!gctx2->voxel_bounds.contains(pos)) {
-						// Out of bounds, produce empty voxels?
-						// Note: due to how `copy` works, we expect `pos` to be within a specific chunk and not copying
-						// across multiple chunks, so we don't have to check for every intersecting chunk
-						return;
-					}
-					ZN_PROFILE_SCOPE_NAMED("Generate");
-					VoxelGenerator::VoxelQueryData q{ voxels, pos, 0 };
-					gctx2->generator.generate_block(q);
+		const SmallVector<uint8_t, VoxelBuffer::MAX_CHANNELS> channels =
+				VoxelBuffer::mask_to_channels_list(channels_mask);
+		const Box3i dst_box(min_pos, dst_buffer.get_size());
+		const int block_size = map.get_block_size();
+
+		for (const Vector3i bpos : missing_blocks) {
+			const Box3i box = Box3i(map.block_to_voxel(bpos), Vector3iUtil::create(block_size)).clipped(dst_box);
+			if (!_bounds_in_voxels.contains(box.position)) {
+				// Out of bounds, keep empty voxels.
+				// Note: we expect `box` to be within a specific chunk and not copying across multiple chunks, so we
+				// don't have to check for every intersecting chunk
+				continue;
+			}
+
+			VoxelBuffer temp(VoxelBuffer::ALLOCATOR_POOL);
+			temp.copy_format(dst_buffer);
+			temp.create(box.size);
+			{
+				ZN_PROFILE_SCOPE_NAMED("Generate");
+				VoxelGenerator::VoxelQueryData q{ temp, box.position, 0 };
+				generator->generate_block(q);
 #ifdef VOXEL_ENABLE_MODIFIERS
-					gctx2->modifiers.apply(voxels, AABB(pos, voxels.get_size()));
+				modifiers.apply(temp, AABB(box.position, temp.get_size()));
 #endif
-				},
-				with_metadata
-		);
+			}
+
+			for (const uint8_t channel : channels) {
+				dst_buffer.copy_channel_from(temp, Vector3i(), temp.get_size(), box.position - min_pos, channel);
+			}
+
+			if (with_metadata) {
+				// Not sure if it is reasonable to have a workflow with on-the-fly generation that also
+				// generates voxel metadata?
+				dst_buffer.copy_voxel_metadata_in_area(
+						temp, Box3i(Vector3i(), temp.get_size()), box.position - min_pos
+				);
+			}
+		}
 	}
 }
 
