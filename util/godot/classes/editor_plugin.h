@@ -4,11 +4,7 @@
 #if defined(ZN_GODOT)
 #include <core/version.h>
 
-#if VERSION_MAJOR == 4 && VERSION_MINOR <= 2
-#include <editor/editor_plugin.h>
-#else
 #include <editor/plugins/editor_plugin.h>
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 // Header includes required due to implementation being required inside the `GDCLASS` macro for virtual methods...
@@ -31,11 +27,7 @@ public:
 	EditorPlugin::AfterGUIInput forward_3d_gui_input(Camera3D *p_camera, const Ref<InputEvent> &p_event) override;
 	void save_external_data() override;
 
-#if VERSION_MAJOR == 4 && VERSION_MINOR <= 3
-	String get_name() const override;
-#else
 	String get_plugin_name() const override;
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 	bool _handles(Object *p_object) const override;

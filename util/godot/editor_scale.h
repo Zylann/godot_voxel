@@ -5,11 +5,7 @@
 
 #include <core/version.h>
 
-#if VERSION_MAJOR == 4 && VERSION_MINOR <= 2
-#include <editor/editor_scale.h>
-#else
 #include <editor/themes/editor_scale.h>
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 #define EDSCALE zylann::get_editor_scale()

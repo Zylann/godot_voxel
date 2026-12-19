@@ -11,11 +11,6 @@ ZN_GODOT_FORWARD_DECLARE(class Tree);
 ZN_GODOT_FORWARD_DECLARE(class LineEdit);
 ZN_GODOT_FORWARD_DECLARE(class EditorFileDialog)
 ZN_GODOT_FORWARD_DECLARE(class RichTextLabel)
-#ifdef ZN_GODOT
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-ZN_GODOT_FORWARD_DECLARE(class EditorQuickOpen)
-#endif
-#endif
 
 namespace zylann::voxel {
 
@@ -40,9 +35,6 @@ private:
 	void on_tree_item_selected();
 	void on_tree_nothing_selected();
 	void on_function_file_dialog_file_selected(String fpath);
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-	void on_function_quick_open_dialog_quick_open();
-#endif
 	void on_function_quick_open_dialog_item_selected(String fpath);
 	void on_description_label_meta_clicked(Variant meta);
 
@@ -70,12 +62,6 @@ private:
 	LineEdit *_filter_line_edit = nullptr;
 	RichTextLabel *_description_label = nullptr;
 	EditorFileDialog *_function_file_dialog = nullptr;
-#ifdef ZN_GODOT
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-	// TODO GDX: EditorQuickOpen is not exposed!
-	EditorQuickOpen *_function_quick_open_dialog = nullptr;
-#endif
-#endif
 };
 
 } // namespace zylann::voxel
