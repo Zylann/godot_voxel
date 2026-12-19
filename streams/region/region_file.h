@@ -108,7 +108,7 @@ private:
 	uint32_t get_sector_count_from_bytes(uint32_t size_in_bytes) const;
 
 	void pad_to_sector_size(FileAccess &f);
-	void remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count);
+	Error remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count);
 
 	bool migrate_to_latest(FileAccess &f);
 	bool migrate_from_v2_to_v3(FileAccess &f, RegionFormat &format);

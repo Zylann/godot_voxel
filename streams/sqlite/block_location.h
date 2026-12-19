@@ -97,19 +97,19 @@ struct BlockLocation {
 		int res = string_base10_to_int32(s, location.position.x);
 		ZN_ASSERT_RETURN_V(res > 0, false);
 		unsigned int pos = res;
-		ZN_ASSERT_RETURN_V(s[pos] == ',', false);
+		ZN_ASSERT_RETURN_V(pos < s.size() && s[pos] == ',', false);
 		++pos;
 
 		res = string_base10_to_int32(s.substr(pos), location.position.y);
 		ZN_ASSERT_RETURN_V(res > 0, false);
 		pos += res;
-		ZN_ASSERT_RETURN_V(s[pos] == ',', false);
+		ZN_ASSERT_RETURN_V(pos < s.size() && s[pos] == ',', false);
 		++pos;
 
 		res = string_base10_to_int32(s.substr(pos), location.position.z);
 		ZN_ASSERT_RETURN_V(res > 0, false);
 		pos += res;
-		ZN_ASSERT_RETURN_V(s[pos] == ',', false);
+		ZN_ASSERT_RETURN_V(pos < s.size() && s[pos] == ',', false);
 		++pos;
 
 		int32_t lod_index;

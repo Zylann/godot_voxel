@@ -176,6 +176,7 @@ struct ClearOnExit {
 
 bool deserialize_metadata(VoxelMetadata &meta, MemoryReader &mr) {
 	const uint8_t type = mr.get_8();
+	ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated metadata");
 	switch (type) {
 		case VoxelMetadata::TYPE_EMPTY:
 			meta.clear();
@@ -183,6 +184,7 @@ bool deserialize_metadata(VoxelMetadata &meta, MemoryReader &mr) {
 
 		case VoxelMetadata::TYPE_U64:
 			meta.set_u64(mr.get_64());
+			ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated metadata");
 			return true;
 
 		default:
@@ -226,11 +228,17 @@ bool deserialize_metadata(Span<const uint8_t> p_src, VoxelBuffer &buffer) {
 		pos.x = mr.get_16();
 		pos.y = mr.get_16();
 		pos.z = mr.get_16();
+		ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated voxel metadata");
 
-		ZN_ASSERT_CONTINUE_MSG(
-				buffer.is_position_valid(pos),
-				format("Invalid voxel metadata position {} for buffer of size {}", pos, buffer.get_size())
-		);
+		if (!buffer.is_position_valid(pos)) {
+			// Consume the entry's value anyway, so the next entry is read from the right place
+			ZN_PRINT_ERROR(format("Invalid voxel metadata position {} for buffer of size {}", pos, buffer.get_size()));
+			VoxelMetadata discarded;
+			ZN_ASSERT_RETURN_V_MSG(
+					deserialize_metadata(discarded, mr), false, format("Failed to deserialize voxel metadata {}", pos)
+			);
+			continue;
+		}
 
 		// VoxelMetadata &vmeta = buffer.get_or_create_voxel_metadata(pos);
 		tls_pairs.resize(tls_pairs.size() + 1);
@@ -240,6 +248,8 @@ bool deserialize_metadata(Span<const uint8_t> p_src, VoxelBuffer &buffer) {
 				deserialize_metadata(p.value, mr), false, format("Failed to deserialize voxel metadata {}", pos)
 		);
 	}
+
+	ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated voxel metadata");
 
 	// Set all metadata at once, FlatMap is faster to initialize this way
 	buffer.clear_and_set_voxel_metadata(to_span(tls_pairs));
@@ -400,7 +410,7 @@ bool migrate_v3_to_v4(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 	const uint16_t size_x = mr.get_16(); // size_x
 	const uint16_t size_y = mr.get_16(); // size_y
 	const uint16_t size_z = mr.get_16(); // size_z
-	const unsigned int volume = size_x * size_y * size_z;
+	const size_t volume = size_t(size_x) * size_t(size_y) * size_t(size_z);
 
 	for (unsigned int channel_index = 0; channel_index < channel_count; ++channel_index) {
 		const uint8_t fmt = mr.get_8();
@@ -412,14 +422,14 @@ bool migrate_v3_to_v4(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 		ZN_ASSERT_RETURN_V(depth_value < 4, false);
 
 		if (compression_value == no_compression) {
-			mr.pos += volume << depth_value;
+			mr.skip(volume << depth_value);
 
 		} else if (compression_value == uniform_compression) {
-			mr.pos += size_t(1) << depth_value;
+			mr.skip(size_t(1) << depth_value);
 		}
 	}
 
-	ZN_ASSERT_RETURN_V_MSG(mr.pos <= mr.data.size(), false, "Truncated v3 block");
+	ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated v3 block");
 
 	// Copy everything up to beginning of metadata
 	dst.resize(mr.pos);
@@ -440,7 +450,9 @@ bool migrate_v3_to_v4(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 		ZN_ASSERT_RETURN_V_MSG(remaining_size >= sizeof(uint32_t), false, "Invalid v3 metadata header");
 		const uint32_t v3_metadata_size = mr.get_32();
 		ZN_ASSERT_RETURN_V_MSG(
-				mr.pos + v3_metadata_size + BLOCK_TRAILING_MAGIC_SIZE <= mr.data.size(), false, "Invalid v3 metadata size"
+				mr.pos + v3_metadata_size + BLOCK_TRAILING_MAGIC_SIZE <= mr.data.size(),
+				false,
+				"Invalid v3 metadata size"
 		);
 
 		if (v3_metadata_size > 0) {
@@ -542,7 +554,7 @@ bool migrate_v2_to_v3(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 	const unsigned short size_x = mr.get_16(); // size_x
 	const unsigned short size_y = mr.get_16(); // size_y
 	const unsigned short size_z = mr.get_16(); // size_z
-	const unsigned int volume = size_x * size_y * size_z;
+	const size_t volume = size_t(size_x) * size_t(size_y) * size_t(size_z);
 
 	for (unsigned int channel_index = 0; channel_index < channel_count; ++channel_index) {
 		const uint8_t fmt = mr.get_8();
@@ -553,6 +565,13 @@ bool migrate_v2_to_v3(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 		ZN_ASSERT_RETURN_V(depth_value < 4, false);
 
 		const unsigned int voxel_size = 1 << depth_value;
+
+		// The channel is rewritten in place in `dst`, which has the size of `p_data`, so it must be fully present
+		ZN_ASSERT_RETURN_V_MSG(
+				mr.get_remaining_size() >= (compression_value == no_compression ? voxel_size * volume : voxel_size),
+				false,
+				"Truncated v2 block"
+		);
 
 		if (channel_index == sdf_channel_index) {
 			ByteSpanWithPosition dst2(to_span(dst), mr.pos);
@@ -573,7 +592,7 @@ bool migrate_v2_to_v3(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 					case 2:
 					case 3:
 						// Depths above 16bit use floats, just skip them
-						mr.pos += voxel_size * volume;
+						mr.skip(voxel_size * volume);
 						break;
 				}
 			} else if (compression_value == uniform_compression) {
@@ -587,7 +606,7 @@ bool migrate_v2_to_v3(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 					case 2:
 					case 3:
 						// Depths above 16bit use floats, just skip them
-						mr.pos += voxel_size;
+						mr.skip(voxel_size);
 						break;
 				}
 			}
@@ -595,13 +614,14 @@ bool migrate_v2_to_v3(Span<const uint8_t> p_data, StdVector<uint8_t> &dst) {
 		} else {
 			// Skip
 			if (compression_value == no_compression) {
-				mr.pos += voxel_size * volume;
+				mr.skip(voxel_size * volume);
 			} else if (compression_value == uniform_compression) {
-				mr.pos += voxel_size;
+				mr.skip(voxel_size);
 			}
 		}
 	}
 
+	ZN_ASSERT_RETURN_V_MSG(!mr.has_error(), false, "Truncated v2 block");
 	return true;
 }
 
@@ -646,8 +666,10 @@ bool deserialize(Span<const uint8_t> p_data, VoxelBuffer &out_voxel_buffer) {
 	const unsigned int size_x = f.get_16();
 	const unsigned int size_y = f.get_16();
 	const unsigned int size_z = f.get_16();
+	ERR_FAIL_COND_V_MSG(f.has_error(), false, "Truncated block");
 
-	out_voxel_buffer.create(Vector3i(size_x, size_y, size_z));
+	const Vector3i block_size(size_x, size_y, size_z);
+	out_voxel_buffer.create(block_size);
 
 	for (unsigned int channel_index = 0; channel_index < VoxelBuffer::MAX_CHANNELS; ++channel_index) {
 		const uint8_t fmt = f.get_8();
@@ -670,6 +692,12 @@ bool deserialize(Span<const uint8_t> p_data, VoxelBuffer &out_voxel_buffer) {
 
 		switch (compression) {
 			case VoxelBuffer::COMPRESSION_NONE: {
+				// Check the data is there before allocating, so a corrupt size can't request a huge allocation
+				ERR_FAIL_COND_V_MSG(
+						VoxelBuffer::get_size_in_bytes_for_volume(block_size, depth) > f.get_remaining_size(),
+						false,
+						"Unexpected end of block data"
+				);
 				out_voxel_buffer.decompress_channel(channel_index);
 
 				Span<uint8_t> buffer;
@@ -704,6 +732,7 @@ bool deserialize(Span<const uint8_t> p_data, VoxelBuffer &out_voxel_buffer) {
 						v = 0;
 						CRASH_NOW();
 				}
+				ERR_FAIL_COND_V_MSG(f.has_error(), false, "Unexpected end of block data");
 				out_voxel_buffer.clear_channel(channel_index, v);
 			} break;
 
@@ -713,12 +742,15 @@ bool deserialize(Span<const uint8_t> p_data, VoxelBuffer &out_voxel_buffer) {
 		}
 	}
 
-	if (p_data.size() - f.get_position() > BLOCK_TRAILING_MAGIC_SIZE) {
+	if (f.get_remaining_size() > BLOCK_TRAILING_MAGIC_SIZE) {
 		const size_t metadata_size = f.get_32();
-		ERR_FAIL_COND_V(f.get_position() + metadata_size > p_data.size(), false);
+		ERR_FAIL_COND_V(f.has_error(), false);
+		ERR_FAIL_COND_V(metadata_size > f.get_remaining_size(), false);
 		metadata_tmp.resize(metadata_size);
 		f.get_buffer(to_span(metadata_tmp));
-		deserialize_metadata(to_span(metadata_tmp), out_voxel_buffer);
+		ERR_FAIL_COND_V_MSG(
+				!deserialize_metadata(to_span(metadata_tmp), out_voxel_buffer), false, "Failed to read voxel metadata"
+		);
 	}
 
 	// Failure at this indicates file corruption
@@ -762,11 +794,10 @@ bool decompress_and_deserialize(Span<const uint8_t> p_data, VoxelBuffer &out_vox
 bool decompress_and_deserialize(FileAccess &f, unsigned int size_to_read, VoxelBuffer &out_voxel_buffer) {
 	ZN_PROFILE_SCOPE();
 
-#if defined(TOOLS_ENABLED) || defined(DEBUG_ENABLED)
-	const size_t fpos = f.get_position();
-	const size_t remaining_file_size = f.get_length() - fpos;
-	ERR_FAIL_COND_V(size_to_read > remaining_file_size, false);
-#endif
+	// Checked in all builds: the size comes from the file, so it can be corrupt
+	const uint64_t fpos = f.get_position();
+	const uint64_t file_length = f.get_length();
+	ERR_FAIL_COND_V(fpos > file_length || size_to_read > file_length - fpos, false);
 
 	StdVector<uint8_t> &compressed_data = get_tls_compressed_data();
 

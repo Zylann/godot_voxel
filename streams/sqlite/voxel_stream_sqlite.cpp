@@ -550,8 +550,12 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 
 	const CompressedData::Compression compression_mode = _compression_mode;
 
-	// TODO Needs better error rollback handling
+	// Blocks taken out of the cache are kept here until the transaction is committed, so they can be put back if the
+	// commit fails.
+	StdVector<VoxelStreamCache::Block> drained_blocks;
+
 	_cache.flush([p_connection,
+				  &drained_blocks,
 #ifdef VOXEL_ENABLE_INSTANCER
 				  &temp_data,
 				  &temp_compressed_data,
@@ -597,12 +601,20 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 #endif
 
 		// TODO Optimization: add a version of the query that can update both at once
+
+		drained_blocks.push_back(std::move(block));
 	});
 
 	if (p_connection->end_transaction() == false) {
-		// The cache was already drained into this transaction, so these blocks are dropped without being saved.
-		// This is the lossy case, unlike a failed begin above.
-		ZN_PRINT_ERROR("VoxelStreamSQLite: failed to commit flush transaction, unsaved cached blocks were dropped");
+		// Put the blocks back into the cache so they are not lost, and a later flush can retry them.
+		for (VoxelStreamCache::Block &block : drained_blocks) {
+			_cache.restore_block(std::move(block));
+		}
+		ZN_PRINT_ERROR(
+				format("VoxelStreamSQLite: failed to commit flush transaction, {} blocks were kept in the cache to "
+					   "retry later",
+					   drained_blocks.size())
+		);
 		return false;
 	}
 

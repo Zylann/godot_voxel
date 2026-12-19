@@ -134,6 +134,8 @@ inline bool read_block_location(
 		case COORDINATE_COLUMN_BLOB: {
 			const void *eloc = sqlite3_column_blob(statement, param_index);
 			const unsigned int eloc_len = sqlite3_column_bytes(statement, param_index);
+			// A corrupt row could have a key of the wrong length
+			ZN_ASSERT_RETURN_V(eloc != nullptr && eloc_len == BLOB80_LENGTH, false);
 			Span<const uint8_t> s(static_cast<const uint8_t *>(eloc), eloc_len);
 			out_location = BlockLocation::decode_blob80(s);
 		} break;

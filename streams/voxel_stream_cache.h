@@ -53,6 +53,11 @@ public:
 
 	unsigned int get_indicative_block_count() const;
 
+	// Puts back a block that was taken out by `flush` but could not be saved, so a later flush can retry it.
+	// If the block was saved again since it was taken out, the newer data is kept, and only the parts the newer block
+	// does not have are restored.
+	void restore_block(Block &&block);
+
 	template <typename F>
 	void flush(F save_func) {
 		_count = 0;

@@ -123,7 +123,10 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_buffer_create);
 	VOXEL_TEST(test_block_serializer);
 	VOXEL_TEST(test_block_serializer_stream_peer);
+	VOXEL_TEST(test_block_serializer_invalid_metadata_position);
+	VOXEL_TEST(test_block_serializer_corrupt_input);
 	VOXEL_TEST(test_region_file);
+	VOXEL_TEST(test_region_file_corrupt);
 	VOXEL_TEST(test_voxel_stream_region_files);
 	VOXEL_TEST(test_voxel_stream_region_files_lods);
 #ifdef VOXEL_ENABLE_FAST_NOISE_2
