@@ -376,9 +376,9 @@ void initialize_voxel_module(ModuleInitializationLevel p_level) {
 #endif
 
 #ifdef ZN_GODOT_EXTENSION
-		// TODO GDX: I don't want to expose these classes, but there is no way not to expose them
-		ClassDB::register_class<ZN_GodotThreadHelper>();
-		ClassDB::register_class<VoxelEngineUpdater>();
+		// Internal classes are registered so the engine can use them, but they are not exposed to users.
+		ClassDB::register_internal_class<ZN_GodotThreadHelper>();
+		ClassDB::register_internal_class<VoxelEngineUpdater>();
 #endif
 
 		print_size_reminders();

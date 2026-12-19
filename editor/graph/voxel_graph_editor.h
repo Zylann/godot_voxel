@@ -6,6 +6,7 @@
 #include "../../util/godot/classes/control.h"
 #include "../../util/godot/classes/editor_undo_redo_manager.h"
 #include "../../util/godot/classes/graph_edit_connection.h"
+#include "../../util/godot/core/typed_array.h"
 #include "../../util/godot/debug_renderer.h"
 #include "../../util/godot/object_weak_ref.h"
 #include "../../util/math/vector2f.h"
@@ -111,13 +112,11 @@ private:
 	void _on_graph_edit_connection_request(String from_node_name, int from_slot, String to_node_name, int to_slot);
 	void _on_graph_edit_disconnection_request(String from_node_name, int from_slot, String to_node_name, int to_slot);
 
-#if defined(ZN_GODOT)
 	void _on_graph_edit_delete_nodes_request(TypedArray<StringName> node_names);
+#if defined(ZN_GODOT)
 	void _on_graph_edit_node_selected(Node *p_node);
 	void _on_graph_edit_node_deselected(Node *p_node);
 #elif defined(ZN_GODOT_EXTENSION)
-	// TODO GDX: TypedArray isn't available.
-	void _on_graph_edit_delete_nodes_request(Array node_names);
 	// TODO GDX: Can't bind methods taking a child class of `Object*`
 	void _on_graph_edit_node_selected(Object *p_node_o);
 	void _on_graph_edit_node_deselected(Object *p_node_o);
