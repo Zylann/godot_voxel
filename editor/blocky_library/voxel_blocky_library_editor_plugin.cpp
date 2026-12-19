@@ -20,7 +20,6 @@ void VoxelBlockyLibraryEditorPlugin::init() {
 	{
 		Ref<VoxelBlockyModelEditorInspectorPlugin> plugin;
 		plugin.instantiate();
-		plugin->set_undo_redo(undo_redo);
 		add_inspector_plugin(plugin);
 	}
 

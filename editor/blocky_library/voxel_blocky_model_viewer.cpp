@@ -2,6 +2,7 @@
 #include "../../constants/voxel_string_names.h"
 #include "../../util/godot/classes/array_mesh.h"
 #include "../../util/godot/classes/button.h"
+#include "../../util/godot/classes/editor_interface.h"
 #include "../../util/godot/classes/editor_undo_redo_manager.h"
 #include "../../util/godot/classes/mesh_instance_3d.h"
 #include "../../util/godot/classes/scene_tree.h"
@@ -237,10 +238,6 @@ void VoxelBlockyModelViewer::set_model(Ref<VoxelBlockyModel> model) {
 	update_model();
 }
 
-void VoxelBlockyModelViewer::set_undo_redo(EditorUndoRedoManager *urm) {
-	_undo_redo = urm;
-}
-
 void VoxelBlockyModelViewer::update_model() {
 	ZN_ASSERT_RETURN(_model.is_valid());
 	// Can be null
@@ -253,9 +250,9 @@ void VoxelBlockyModelViewer::update_model() {
 
 void VoxelBlockyModelViewer::rotate_model_90(Vector3i::Axis axis) {
 	ZN_ASSERT_RETURN(_model.is_valid());
-	ZN_ASSERT_RETURN(_undo_redo != nullptr);
-
-	EditorUndoRedoManager &urm = *_undo_redo;
+	EditorUndoRedoManager *urm_ptr = EditorInterface::get_singleton()->get_editor_undo_redo();
+	ZN_ASSERT_RETURN(urm_ptr != nullptr);
+	EditorUndoRedoManager &urm = *urm_ptr;
 
 	const bool clockwise = true;
 

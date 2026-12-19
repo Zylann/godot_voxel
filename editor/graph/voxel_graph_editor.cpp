@@ -9,7 +9,6 @@
 #include "../../util/godot/classes/check_box.h"
 #include "../../util/godot/classes/control.h"
 #include "../../util/godot/classes/editor_file_dialog.h"
-#include "../../util/godot/classes/editor_quick_open.h"
 #include "../../util/godot/classes/graph_edit.h"
 #include "../../util/godot/classes/h_box_container.h"
 #include "../../util/godot/classes/input_event_mouse_button.h"
