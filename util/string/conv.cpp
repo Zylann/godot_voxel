@@ -145,6 +145,10 @@ int string_base10_to_int32(std::string_view s, int32_t &out_x) {
 	unsigned int pos = 0;
 	const int base = 10;
 
+	if (s.empty()) {
+		return -1;
+	}
+
 	const bool negative = s[pos] == '-';
 	if (negative) {
 		++pos;

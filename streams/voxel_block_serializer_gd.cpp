@@ -73,6 +73,9 @@ void VoxelBlockSerializer::deserialize_from_stream_peer(
 	ERR_FAIL_COND(voxel_buffer.is_null());
 	ERR_FAIL_COND(peer.is_null());
 	ERR_FAIL_COND(size <= 0);
+	// The size may come from untrusted data (network), so don't allocate anything it asks for
+	static constexpr int64_t MAX_SIZE = 1024 * 1024 * 1024;
+	ERR_FAIL_COND_MSG(size > MAX_SIZE, "Size is too large");
 
 	if (decompress) {
 		StdVector<uint8_t> &compressed_data = BlockSerializer::get_tls_compressed_data();
@@ -88,7 +91,8 @@ void VoxelBlockSerializer::deserialize_from_stream_peer(
 		data.resize(size);
 		const Error err = stream_peer_get_data(**peer, to_span(data));
 		ERR_FAIL_COND(err != OK);
-		BlockSerializer::deserialize(to_span(data), voxel_buffer->get_buffer());
+		const bool success = BlockSerializer::deserialize(to_span(data), voxel_buffer->get_buffer());
+		ERR_FAIL_COND(!success);
 	}
 }
 
@@ -128,7 +132,8 @@ void VoxelBlockSerializer::deserialize_from_byte_array(
 		ERR_FAIL_COND(!success);
 
 	} else {
-		BlockSerializer::deserialize(bytes_span, voxel_buffer->get_buffer());
+		const bool success = BlockSerializer::deserialize(bytes_span, voxel_buffer->get_buffer());
+		ERR_FAIL_COND(!success);
 	}
 }
 

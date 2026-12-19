@@ -2,6 +2,7 @@
 #include "../../streams/region/region_file.h"
 #include "../../streams/region/voxel_stream_region_files.h"
 #include "../../util/containers/std_unordered_map.h"
+#include "../../util/godot/classes/file_access.h"
 #include "../../util/godot/core/random_pcg.h"
 #include "../../util/string/format.h"
 #include "../../util/testing/test_directory.h"
@@ -167,6 +168,99 @@ void test_region_file() {
 			ZN_TEST_ASSERT(load_error == OK);
 			ZN_TEST_ASSERT(it->second.voxels.equals(loaded_voxel_buffer));
 		}
+	}
+}
+
+void test_region_file_corrupt() {
+	// A truncated region file must make block loads and saves fail with an error, not crash the process.
+	const int block_size_po2 = 4;
+	const int block_size = 1 << block_size_po2;
+	zylann::testing::TestDirectory test_dir;
+	ZN_TEST_ASSERT(test_dir.is_valid());
+	const String region_file_path = test_dir.get_path().path_join("test_region_file_corrupt.vxr");
+
+	// Blocks of noise take several sectors even when compressed
+	struct L {
+		static void make_noise_block(VoxelBuffer &buffer, uint64_t seed) {
+			RandomPCG rng;
+			rng.seed(seed);
+			buffer.create(Vector3iUtil::create(block_size));
+			buffer.set_channel_depth(0, VoxelBuffer::DEPTH_16_BIT);
+			Vector3i pos;
+			for (pos.z = 0; pos.z < block_size; ++pos.z) {
+				for (pos.x = 0; pos.x < block_size; ++pos.x) {
+					for (pos.y = 0; pos.y < block_size; ++pos.y) {
+						buffer.set_voxel(rng.rand() % 65536, pos, 0);
+					}
+				}
+			}
+		}
+	};
+
+	const Vector3i pos_a(0, 0, 0);
+	const Vector3i pos_b(1, 0, 0);
+	const Vector3i pos_c(2, 0, 0);
+
+	// The first block starts small (uniform), so saving noise over it later makes it grow
+	VoxelBuffer block_a(VoxelBuffer::ALLOCATOR_DEFAULT);
+	L::make_noise_block(block_a, 1);
+	block_a.clear_channel(0, 5);
+	VoxelBuffer block_b(VoxelBuffer::ALLOCATOR_DEFAULT);
+	L::make_noise_block(block_b, 2);
+	VoxelBuffer block_c(VoxelBuffer::ALLOCATOR_DEFAULT);
+	L::make_noise_block(block_c, 3);
+
+	{
+		RegionFile region_file;
+		RegionFormat region_format = region_file.get_format();
+		region_format.block_size_po2 = block_size_po2;
+		for (unsigned int channel_index = 0; channel_index < VoxelBuffer::MAX_CHANNELS; ++channel_index) {
+			region_format.channel_depths[channel_index] = block_a.get_channel_depth(channel_index);
+		}
+		ZN_TEST_ASSERT(region_file.set_format(region_format));
+		ZN_TEST_ASSERT(region_file.open(region_file_path, true) == OK);
+		ZN_TEST_ASSERT(region_file.save_block(pos_a, block_a, CompressedData::COMPRESSION_NONE) == OK);
+		ZN_TEST_ASSERT(region_file.save_block(pos_b, block_b, CompressedData::COMPRESSION_NONE) == OK);
+		ZN_TEST_ASSERT(region_file.save_block(pos_c, block_c, CompressedData::COMPRESSION_NONE) == OK);
+		ZN_TEST_ASSERT(region_file.close() == OK);
+	}
+
+	// Cut the file in the middle of the last block
+	{
+		Error err;
+		Ref<FileAccess> f = zylann::godot::open_file(region_file_path, FileAccess::READ, err);
+		ZN_TEST_ASSERT(err == OK && f.is_valid());
+		StdVector<uint8_t> bytes;
+		bytes.resize(f->get_length());
+		ZN_TEST_ASSERT(zylann::godot::get_buffer(**f, to_span(bytes)) == bytes.size());
+		f.unref();
+
+		const size_t block_bytes = Vector3iUtil::get_volume_u64(block_a.get_size()) * sizeof(uint16_t);
+		ZN_TEST_ASSERT(bytes.size() > block_bytes);
+		bytes.resize(bytes.size() - block_bytes / 2);
+
+		f = zylann::godot::open_file(region_file_path, FileAccess::WRITE, err);
+		ZN_TEST_ASSERT(err == OK && f.is_valid());
+		zylann::godot::store_buffer(**f, to_span_const(bytes));
+		f.unref();
+	}
+
+	{
+		RegionFile region_file;
+		ZN_TEST_ASSERT(region_file.open(region_file_path, false) == OK);
+
+		// Intact blocks still load
+		VoxelBuffer loaded(VoxelBuffer::ALLOCATOR_DEFAULT);
+		ZN_TEST_ASSERT(region_file.load_block(pos_a, loaded) == OK);
+		ZN_TEST_ASSERT(loaded.equals(block_a));
+
+		// The truncated block fails
+		ZN_TEST_ASSERT(region_file.load_block(pos_c, loaded) != OK);
+
+		// Growing the first block moves the sectors after it, which reads past the end of the file: must fail
+		VoxelBuffer bigger(VoxelBuffer::ALLOCATOR_DEFAULT);
+		L::make_noise_block(bigger, 4);
+		ZN_TEST_ASSERT(region_file.save_block(pos_a, bigger, CompressedData::COMPRESSION_NONE) != OK);
 	}
 }
 

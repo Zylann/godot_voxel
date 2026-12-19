@@ -1,8 +1,10 @@
 #include "region_file.h"
 #include "../../streams/voxel_block_serializer.h"
+#include "../../util/errors.h"
 #include "../../util/godot/core/array.h"
 #include "../../util/godot/core/string.h"
 #include "../../util/io/log.h"
+#include "../../util/math/funcs.h"
 #include "../../util/profiling.h"
 #include "../../util/string/format.h"
 #include "file_utils.h"
@@ -354,7 +356,6 @@ Error RegionFile::load_block(const Vector3i position, VoxelBuffer &out_block) {
 		return ERR_DOES_NOT_EXIST;
 	}
 
-	ERR_FAIL_COND_V(out_block.get_size() != out_block.get_size(), ERR_INVALID_PARAMETER);
 	// Configure block format
 	for (unsigned int channel_index = 0; channel_index < _header.format.channel_depths.size(); ++channel_index) {
 		out_block.set_channel_depth(channel_index, _header.format.channel_depths[channel_index]);
@@ -365,13 +366,31 @@ Error RegionFile::load_block(const Vector3i position, VoxelBuffer &out_block) {
 
 	f.seek(block_begin);
 
-	unsigned int block_data_size = f.get_32();
-	CRASH_COND(f.eof_reached());
+	const unsigned int block_data_size = f.get_32();
+	ERR_FAIL_COND_V_MSG(
+			f.eof_reached(),
+			ERR_FILE_CORRUPT,
+			String("Region file truncated while reading block {0} in {1}").format(varray(position, _file_path))
+	);
+	// The block can't be larger than the sectors the header gives it
+	ERR_FAIL_COND_V_MSG(
+			sizeof(uint32_t) + block_data_size > block_info.get_sector_count() * _header.format.sector_size,
+			ERR_FILE_CORRUPT,
+			String("Block {0} in {1} has a size larger than its sectors").format(varray(position, _file_path))
+	);
 
 	ERR_FAIL_COND_V_MSG(
 			!BlockSerializer::decompress_and_deserialize(f, block_data_size, out_block),
 			ERR_PARSE_ERROR,
 			String("Failed to read block {0}").format(varray(position))
+	);
+
+	// Blocks of a region file all have the size given by its format
+	ERR_FAIL_COND_V_MSG(
+			out_block.get_size() != Vector3iUtil::create(1 << _header.format.block_size_po2),
+			ERR_FILE_CORRUPT,
+			String("Block {0} in {1} has an unexpected size {2}")
+					.format(varray(position, _file_path, out_block.get_size()))
 	);
 
 	return OK;
@@ -404,7 +423,7 @@ Error RegionFile::save_block(
 		f.seek(end_offset);
 		const unsigned int block_offset = f.get_position();
 		// Check position matches the sectors rule
-		CRASH_COND((block_offset - _blocks_begin_offset) % _header.format.sector_size != 0);
+		ERR_FAIL_COND_V((block_offset - _blocks_begin_offset) % _header.format.sector_size != 0, ERR_FILE_CORRUPT);
 
 		BlockSerializer::SerializeResult res = BlockSerializer::serialize_and_compress(block, compression_mode);
 		ERR_FAIL_COND_V(!res.success, ERR_INVALID_PARAMETER);
@@ -413,8 +432,9 @@ Error RegionFile::save_block(
 		zylann::godot::store_buffer(f, to_span(res.data));
 
 		const unsigned int end_pos = f.get_position();
-		CRASH_COND_MSG(
+		ERR_FAIL_COND_V_MSG(
 				written_size != (end_pos - block_offset),
+				ERR_FILE_CANT_WRITE,
 				String("written_size: {0}, block_offset: {1}, end_pos: {2}")
 						.format(varray(written_size, block_offset, end_pos))
 		);
@@ -432,11 +452,11 @@ Error RegionFile::save_block(
 	} else {
 		// The block is already in the file
 
-		CRASH_COND(_sectors.size() == 0);
+		ERR_FAIL_COND_V(_sectors.size() == 0, ERR_FILE_CORRUPT);
 
 		const int old_sector_index = block_info.get_sector_index();
 		const int old_sector_count = block_info.get_sector_count();
-		CRASH_COND(old_sector_count < 1);
+		ERR_FAIL_COND_V(old_sector_count < 1, ERR_FILE_CORRUPT);
 
 		BlockSerializer::SerializeResult res = BlockSerializer::serialize_and_compress(block, compression_mode);
 		ERR_FAIL_COND_V(!res.success, ERR_INVALID_PARAMETER);
@@ -444,15 +464,15 @@ Error RegionFile::save_block(
 		const size_t written_size = sizeof(uint32_t) + data.size();
 
 		const int new_sector_count = get_sector_count_from_bytes(written_size);
-		CRASH_COND(new_sector_count < 1);
+		ERR_FAIL_COND_V(new_sector_count < 1, ERR_BUG);
 
 		if (new_sector_count <= old_sector_count) {
 			// We can write the block at the same spot
 
 			if (new_sector_count < old_sector_count) {
 				// The block now uses less sectors, we can compact others.
-				remove_sectors_from_block(position, old_sector_count - new_sector_count);
-				_header_modified = true;
+				const Error err = remove_sectors_from_block(position, old_sector_count - new_sector_count);
+				ERR_FAIL_COND_V(err != OK, err);
 			}
 
 			const size_t block_offset = _blocks_begin_offset + old_sector_index * _header.format.sector_size;
@@ -462,7 +482,7 @@ Error RegionFile::save_block(
 			zylann::godot::store_buffer(f, to_span(data));
 
 			const size_t end_pos = f.get_position();
-			CRASH_COND(written_size != (end_pos - block_offset));
+			ERR_FAIL_COND_V(written_size != (end_pos - block_offset), ERR_FILE_CANT_WRITE);
 
 		} else {
 			// The block now uses more sectors, we have to move others.
@@ -471,7 +491,8 @@ Error RegionFile::save_block(
 			// TODO Prefer doing an end swap kind of thing?
 
 			// This also shifts the rest of the file so the freed sectors may get re-occupied.
-			remove_sectors_from_block(position, old_sector_count);
+			const Error err = remove_sectors_from_block(position, old_sector_count);
+			ERR_FAIL_COND_V(err != OK, err);
 
 			const size_t block_offset = _blocks_begin_offset + _sectors.size() * _header.format.sector_size;
 			f.seek(block_offset);
@@ -480,7 +501,7 @@ Error RegionFile::save_block(
 			zylann::godot::store_buffer(f, to_span(data));
 
 			const size_t end_pos = f.get_position();
-			CRASH_COND(written_size != (end_pos - block_offset));
+			ERR_FAIL_COND_V(written_size != (end_pos - block_offset), ERR_FILE_CANT_WRITE);
 
 			pad_to_sector_size(f);
 
@@ -493,6 +514,7 @@ Error RegionFile::save_block(
 		}
 
 		block_info.set_sector_count(new_sector_count);
+		_header_modified = true;
 	}
 
 	return OK;
@@ -503,31 +525,34 @@ void RegionFile::pad_to_sector_size(FileAccess &f) {
 	if (rpos == 0) {
 		return;
 	}
-	CRASH_COND(rpos < 0);
+	ZN_ASSERT_RETURN(rpos > 0);
 	const int64_t pad = int64_t(_header.format.sector_size) - (rpos - 1) % int64_t(_header.format.sector_size) - 1;
-	CRASH_COND(pad < 0);
-	for (int64_t i = 0; i < pad; ++i) {
-		// Virtual function called many times, hmmmm...
-		f.store_8(0);
+	ZN_ASSERT_RETURN(pad >= 0);
+	if (pad == 0) {
+		return;
 	}
+	// One write instead of one virtual call per byte
+	StdVector<uint8_t> zeros;
+	zeros.resize(pad, 0);
+	zylann::godot::store_buffer(f, to_span(zeros));
 }
 
-void RegionFile::remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count) {
+Error RegionFile::remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count) {
 	ZN_PROFILE_SCOPE();
 
 	// Removes sectors from a block, starting from the last ones.
 	// So if a block has 5 sectors and we remove 2, the first 3 will be preserved.
 	// Then all following sectors are moved earlier in the file to fill the gap.
 
-	CRASH_COND(_file_access.is_null());
-	CRASH_COND(p_sector_count <= 0);
+	ERR_FAIL_COND_V(_file_access.is_null(), ERR_FILE_CANT_WRITE);
+	ERR_FAIL_COND_V(p_sector_count <= 0, ERR_BUG);
 
 	FileAccess &f = **_file_access;
 	const unsigned int sector_size = _header.format.sector_size;
 	const unsigned int old_end_offset = _blocks_begin_offset + _sectors.size() * sector_size;
 
 	const unsigned int block_index = get_block_index_in_header(block_pos);
-	CRASH_COND(block_index >= _header.blocks.size());
+	ERR_FAIL_COND_V(block_index >= _header.blocks.size(), ERR_BUG);
 	RegionBlockInfo &block_info = _header.blocks[block_index];
 
 	unsigned int src_offset =
@@ -535,27 +560,42 @@ void RegionFile::remove_sectors_from_block(Vector3i block_pos, unsigned int p_se
 
 	unsigned int dst_offset = src_offset - p_sector_count * sector_size;
 
-	CRASH_COND(_sectors.size() < p_sector_count);
-	CRASH_COND(src_offset - sector_size < dst_offset);
-	CRASH_COND(block_info.get_sector_index() + p_sector_count > _sectors.size());
-	CRASH_COND(p_sector_count > block_info.get_sector_count());
-	CRASH_COND(dst_offset < _blocks_begin_offset);
+	ERR_FAIL_COND_V(_sectors.size() < p_sector_count, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(src_offset - sector_size < dst_offset, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(block_info.get_sector_index() + p_sector_count > _sectors.size(), ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(p_sector_count > block_info.get_sector_count(), ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(dst_offset < _blocks_begin_offset, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(src_offset > old_end_offset, ERR_FILE_CORRUPT);
+
+	// Move the following sectors in chunks of several sectors, rather than one seek/read/seek/write per sector.
+	// The whole tail is still moved, so this remains O(file size) per call; a free-sector list would remove that,
+	// but it requires a file format change.
+	static constexpr unsigned int CHUNK_SIZE_TARGET = 64 * 1024;
+	const unsigned int sectors_per_chunk = math::max(CHUNK_SIZE_TARGET / sector_size, 1u);
 
 	StdVector<uint8_t> temp;
-	temp.resize(sector_size);
+	temp.resize(math::min(sectors_per_chunk * sector_size, old_end_offset - src_offset));
 
 	// TODO There might be a faster way to shrink a file
 	// Erase sectors from file
 	while (src_offset < old_end_offset) {
+		const unsigned int chunk_size = math::min(static_cast<unsigned int>(temp.size()), old_end_offset - src_offset);
+		Span<uint8_t> chunk = to_span(temp).sub(0, chunk_size);
+
 		f.seek(src_offset);
-		const size_t read_bytes = zylann::godot::get_buffer(f, to_span(temp));
-		CRASH_COND(read_bytes != sector_size); // Corrupted file
+		const size_t read_bytes = zylann::godot::get_buffer(f, chunk);
+		// The file is shorter than its header says. Sectors already moved are lost either way, but don't crash.
+		ERR_FAIL_COND_V_MSG(
+				read_bytes != chunk_size,
+				ERR_FILE_CORRUPT,
+				String("Region file {0} is truncated").format(varray(_file_path))
+		);
 
 		f.seek(dst_offset);
-		zylann::godot::store_buffer(f, to_span(temp));
+		zylann::godot::store_buffer(f, chunk);
 
-		src_offset += sector_size;
-		dst_offset += sector_size;
+		src_offset += chunk_size;
+		dst_offset += chunk_size;
 	}
 
 	// TODO We need to truncate the end of the file since we effectively shortened it,
@@ -586,6 +626,16 @@ void RegionFile::remove_sectors_from_block(Vector3i block_pos, unsigned int p_se
 			}
 		}
 	}
+
+	// Sectors of other blocks have moved on disk. Write the header now rather than at the next flush, so a crash
+	// after this point does not leave a header pointing at moved data. Note: the caller may change the header of the
+	// block being saved after this; that only concerns the block being written, not the ones that moved.
+	_header_modified = true;
+	const uint64_t saved_pos = f.get_position();
+	ERR_FAIL_COND_V(!save_header(f), ERR_FILE_CANT_WRITE);
+	f.seek(saved_pos);
+
+	return OK;
 }
 
 bool RegionFile::save_header(FileAccess &f) {
