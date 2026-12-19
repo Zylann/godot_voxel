@@ -36,6 +36,7 @@
 #endif
 
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
+#include "voxel/test_refinement_mask.h"
 #include "voxel/test_terrain.h"
 #include "voxel/test_transvoxel.h"
 #ifdef VOXEL_ENABLE_GPU
@@ -212,6 +213,9 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_graph_get_io_indices);
 	VOXEL_TEST(test_voxel_graph_xz_caching);
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
+	VOXEL_TEST(test_refinement_mask_grading);
+	VOXEL_TEST(test_refinement_mask_empty);
+	VOXEL_TEST(test_lod_distance_for_pixel_error);
 	// Terrain node tests. They need an initialized SceneTree.
 	VOXEL_TEST(test_voxel_terrain_streaming_meshing_collision);
 	VOXEL_TEST(test_voxel_terrain_collisions_disabled);
@@ -225,6 +229,7 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_lod_terrain_blocky_shadow_occluder);
 	VOXEL_TEST(test_voxel_terrain_collision_settings);
 	VOXEL_TEST(test_voxel_lod_terrain_collision_settings);
+	VOXEL_TEST(test_voxel_lod_terrain_refinement_only_around_edits);
 #endif
 
 	print_line("------------ Voxel tests end -------------");

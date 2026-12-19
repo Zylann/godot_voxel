@@ -632,6 +632,79 @@ void test_voxel_lod_terrain_collision_settings() {
 	});
 }
 
+namespace {
+
+bool lod_terrain_has_visible_mesh_at_lod(const VoxelLodTerrain &terrain, unsigned int lod_index, int radius_in_blocks) {
+	Vector3i bpos;
+	for (bpos.z = -radius_in_blocks; bpos.z <= radius_in_blocks; ++bpos.z) {
+		for (bpos.x = -radius_in_blocks; bpos.x <= radius_in_blocks; ++bpos.x) {
+			for (bpos.y = -1; bpos.y <= 0; ++bpos.y) {
+				const VoxelMeshBlockInfo info = terrain.get_mesh_block_info(bpos, lod_index);
+				if (info.has_mesh && info.visible) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+void test_voxel_lod_terrain_refinement_only_around_edits() {
+	if (!can_run_terrain_tests()) {
+		return;
+	}
+	VoxelLodTerrain *terrain_node =
+			create_voxel_lod_terrain(VoxelLodTerrain::STREAMING_SYSTEM_LEGACY_OCTREE, false, Ref<VoxelStream>());
+	terrain_node->set_lod_count(4);
+	terrain_node->set_full_load_mode_enabled(true);
+	terrain_node->set_refinement_lod(2);
+	ScopedNode<VoxelLodTerrain> terrain(terrain_node);
+	TestViewer viewer(Vector3(0, SURFACE_HEIGHT, 0), 128, false);
+
+	// Unedited terrain stops at the refinement LOD, even next to the viewer.
+	// Without refinement, LOD 0 would show within 3 blocks of the viewer.
+	const Vector3i surface_bpos(0, 0, 0);
+	const bool coarse_loaded = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos, 2);
+		return info.has_mesh && info.visible;
+	});
+	ZN_TEST_ASSERT_MSG(coarse_loaded, "LOD terrain did not mesh the refinement LOD in time");
+	run_frames_for(*terrain, 300);
+	ZN_TEST_ASSERT(!lod_terrain_has_visible_mesh_at_lod(*terrain, 0, 4));
+	ZN_TEST_ASSERT(!lod_terrain_has_visible_mesh_at_lod(*terrain, 1, 2));
+	ZN_TEST_ASSERT(terrain->get_mesh_block_info(surface_bpos, 2).visible);
+
+	// Editing refines the edited block down to LOD 0
+	Ref<VoxelTool> vt = terrain->get_voxel_tool();
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) > 0.f);
+	add_sphere_at_edited_position(**vt);
+	ZN_TEST_ASSERT(vt->get_voxel_f(EDITED_VOXEL_POSITION) < 0.f);
+
+	const bool refined = run_frames_until(*terrain, [&terrain, surface_bpos]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(surface_bpos, 0);
+		return info.has_mesh && info.visible;
+	});
+	ZN_TEST_ASSERT_MSG(refined, "Edited block was not refined to LOD 0 in time");
+	run_frames_for(*terrain, 300);
+
+	// Refinement stays around the edit: neighbors are graded, blocks further away stay coarse
+	ZN_TEST_ASSERT(terrain->get_mesh_block_info(surface_bpos, 0).visible);
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(3, 0, 0), 0).visible);
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(0, 0, 3), 0).visible);
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(-3, 0, 0), 0).visible);
+	ZN_TEST_ASSERT(!terrain->get_mesh_block_info(Vector3i(-3, 0, -3), 0).visible);
+
+	// Disabling refinement goes back to distance-based LOD, which shows LOD 0 everywhere around the viewer
+	terrain->set_refinement_lod(0);
+	const bool unrefined = run_frames_until(*terrain, [&terrain]() {
+		const VoxelMeshBlockInfo info = terrain->get_mesh_block_info(Vector3i(-2, 0, -2), 0);
+		return info.has_mesh && info.visible;
+	});
+	ZN_TEST_ASSERT_MSG(unrefined, "Disabling refinement did not bring back LOD 0 around the viewer");
+}
+
 } // namespace zylann::voxel::tests
 
 #endif // VOXEL_ENABLE_SMOOTH_MESHING

@@ -59,6 +59,19 @@ public:
 	void set_secondary_lod_distance(float p_lod_distance);
 	float get_secondary_lod_distance() const;
 
+	// Below this LOD, only edited areas are subdivided. 0 disables it.
+	void set_refinement_lod(int p_lod_index);
+	int get_refinement_lod() const;
+
+	void set_refinement_lod_distance(float p_lod_distance);
+	float get_refinement_lod_distance() const;
+
+	static float get_lod_distance_for_pixel_error(
+			float vertical_fov_degrees,
+			float viewport_height_pixels,
+			float pixel_error
+	);
+
 	void set_lod_count(int p_lod_count);
 	int get_lod_count() const;
 

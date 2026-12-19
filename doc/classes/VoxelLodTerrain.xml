@@ -141,6 +141,16 @@
 				Gets the size of one cunic data block in voxels.
 			</description>
 		</method>
+		<method name="get_lod_distance_for_pixel_error" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="vertical_fov_degrees" type="float" />
+			<param index="1" name="viewport_height_pixels" type="float" />
+			<param index="2" name="pixel_error" type="float" />
+			<description>
+				Returns the LOD distance under which octree nodes must split so that a voxel never covers more than [param pixel_error] pixels on screen, for a camera with the given vertical field of view and viewport height. It does not depend on LOD or voxel scale. Assign it to [member refinement_lod_distance], or to [member lod_distance], which is limited to 128.
+				For example, at 1080 pixels and 75 degrees, 1 pixel gives about 704, and the default [member lod_distance] of 48 gives about 15 pixels. Below 2 pixels, triangles become more expensive to shade than they add detail, so normalmaps are a better fit for the last octave.
+			</description>
+		</method>
 		<method name="get_normalmap_generator_override" qualifiers="const">
 			<return type="VoxelGenerator" />
 			<description>
@@ -321,6 +331,13 @@
 		</member>
 		<member name="normalmap_use_gpu" type="bool" setter="set_normalmap_use_gpu" getter="get_normalmap_use_gpu" default="false">
 			Enables GPU detail normalmaps generation, which can speed it up. This is only valid for generators that support it. Vulkan is required.
+		</member>
+		<member name="refinement_lod" type="int" setter="set_refinement_lod" getter="get_refinement_lod" default="0">
+			When greater than 0, nodes of this LOD and finer only subdivide where voxels were edited. Unedited terrain stops at this LOD, while edited areas keep refining down to LOD 0, up to [member refinement_lod_distance]. Refinement is graded so neighbor blocks never differ by more than one LOD, which keeps transition meshes free of cracks.
+			This allows to make LOD 0 much smaller than the voxels of unedited terrain (for example by scaling the node down and adding LODs), and only pay for that detail where players edited. Requires [member full_load_mode_enabled] and the legacy octree [member streaming_system].
+		</member>
+		<member name="refinement_lod_distance" type="float" setter="set_refinement_lod_distance" getter="get_refinement_lod_distance" default="352.0">
+			Split distance used for nodes that subdivide because of edits, see [member refinement_lod]. It can be larger than [member lod_distance] because only edited areas pay for it. See [method get_lod_distance_for_pixel_error] to derive it from a pixel budget; the default is about 2 pixels at 1080p with a 75 degree field of view.
 		</member>
 		<member name="secondary_lod_distance" type="float" setter="set_secondary_lod_distance" getter="get_secondary_lod_distance" default="48.0">
 			Controls the size of each LOD above LOD 0, in voxels relative to those LODs (voxels of LOD N are twice as big than LOD N-1). Higher values allow to see further away before detail are decimated, but is more expensive.

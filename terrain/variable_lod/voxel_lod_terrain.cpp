@@ -792,6 +792,47 @@ float VoxelLodTerrain::get_secondary_lod_distance() const {
 	return _update_data->settings.secondary_lod_distance;
 }
 
+void VoxelLodTerrain::set_refinement_lod(int p_lod_index) {
+	const uint8_t lod_index = math::clamp(p_lod_index, 0, static_cast<int>(constants::MAX_LOD) - 1);
+	if (lod_index == _update_data->settings.refinement_lod) {
+		return;
+	}
+	_update_data->wait_for_end_of_task();
+	_update_data->settings.refinement_lod = lod_index;
+	_update_data->state.octree_streaming.refinement_mask_dirty = true;
+	_update_data->state.octree_streaming.force_update_octrees_next_update = true;
+#ifdef TOOLS_ENABLED
+	update_configuration_warnings();
+#endif
+}
+
+int VoxelLodTerrain::get_refinement_lod() const {
+	return _update_data->settings.refinement_lod;
+}
+
+void VoxelLodTerrain::set_refinement_lod_distance(float p_lod_distance) {
+	const float lod_distance =
+			math::clamp(p_lod_distance, constants::MINIMUM_LOD_DISTANCE, constants::MAXIMUM_REFINEMENT_LOD_DISTANCE);
+	if (lod_distance == _update_data->settings.refinement_lod_distance) {
+		return;
+	}
+	_update_data->wait_for_end_of_task();
+	_update_data->settings.refinement_lod_distance = lod_distance;
+	_update_data->state.octree_streaming.force_update_octrees_next_update = true;
+}
+
+float VoxelLodTerrain::get_refinement_lod_distance() const {
+	return _update_data->settings.refinement_lod_distance;
+}
+
+float VoxelLodTerrain::get_lod_distance_for_pixel_error(
+		float vertical_fov_degrees,
+		float viewport_height_pixels,
+		float pixel_error
+) {
+	return zylann::voxel::get_lod_distance_for_pixel_error(vertical_fov_degrees, viewport_height_pixels, pixel_error);
+}
+
 void VoxelLodTerrain::get_lod_distances(Span<float> distances) {
 	// Get the distances in local coordinates where each LOD ends (not accounting for max view distance extension).
 	// Note that due to chunking adjustments, this may not be fully accurate. Actual chunks can appear further away.
@@ -991,11 +1032,15 @@ float VoxelLodTerrain::get_collision_margin() const {
 }
 
 int VoxelLodTerrain::get_data_block_region_extent() const {
-	return VoxelEngine::get_octree_lod_block_region_extent(_update_data->settings.lod_distance, get_data_block_size());
+	return VoxelEngine::get_octree_lod_block_region_extent(
+			_update_data->settings.get_octree_split_distance(), get_data_block_size()
+	);
 }
 
 int VoxelLodTerrain::get_mesh_block_region_extent() const {
-	return VoxelEngine::get_octree_lod_block_region_extent(_update_data->settings.lod_distance, get_mesh_block_size());
+	return VoxelEngine::get_octree_lod_block_region_extent(
+			_update_data->settings.get_octree_split_distance(), get_mesh_block_size()
+	);
 }
 
 Vector3i VoxelLodTerrain::voxel_to_data_block_position(Vector3 vpos, int lod_index) const {
@@ -2793,6 +2838,19 @@ void VoxelLodTerrain::get_configuration_warnings(PackedStringArray &warnings) co
 		}
 	}
 
+	if (get_refinement_lod() > 0) {
+		if (get_streaming_system() != STREAMING_SYSTEM_LEGACY_OCTREE) {
+			warnings.append(ZN_TTR("`refinement_lod` is only supported with the legacy octree streaming system."));
+		}
+		if (!is_full_load_mode_enabled()) {
+			warnings.append(ZN_TTR("`refinement_lod` requires `full_load_mode_enabled`, so edited areas are known "
+								   "and editable without being in view."));
+		}
+		if (get_refinement_lod() >= get_lod_count()) {
+			warnings.append(ZN_TTR("`refinement_lod` should be lower than `lod_count`."));
+		}
+	}
+
 	Ref<VoxelMesher> mesher = get_mesher();
 
 	// Material
@@ -3727,6 +3785,20 @@ void VoxelLodTerrain::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_secondary_lod_distance", "lod_distance"), &Self::set_secondary_lod_distance);
 	ClassDB::bind_method(D_METHOD("get_secondary_lod_distance"), &Self::get_secondary_lod_distance);
 
+	ClassDB::bind_method(D_METHOD("set_refinement_lod", "lod_index"), &Self::set_refinement_lod);
+	ClassDB::bind_method(D_METHOD("get_refinement_lod"), &Self::get_refinement_lod);
+
+	ClassDB::bind_method(D_METHOD("set_refinement_lod_distance", "lod_distance"), &Self::set_refinement_lod_distance);
+	ClassDB::bind_method(D_METHOD("get_refinement_lod_distance"), &Self::get_refinement_lod_distance);
+
+	ClassDB::bind_static_method(
+			Self::get_class_static(),
+			D_METHOD(
+					"get_lod_distance_for_pixel_error", "vertical_fov_degrees", "viewport_height_pixels", "pixel_error"
+			),
+			&Self::get_lod_distance_for_pixel_error
+	);
+
 	// Misc
 
 	ClassDB::bind_method(
@@ -3872,6 +3944,12 @@ void VoxelLodTerrain::_bind_methods() {
 			"get_secondary_lod_distance"
 	);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_fade_duration"), "set_lod_fade_duration", "get_lod_fade_duration");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "refinement_lod"), "set_refinement_lod", "get_refinement_lod");
+	ADD_PROPERTY(
+			PropertyInfo(Variant::FLOAT, "refinement_lod_distance"),
+			"set_refinement_lod_distance",
+			"get_refinement_lod_distance"
+	);
 
 	ADD_GROUP("Material", "");
 	ADD_PROPERTY(
