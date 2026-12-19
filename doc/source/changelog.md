@@ -24,6 +24,10 @@ I try to minimize breaking changes, but there are usually a few in each release 
     - `VoxelLodTerrain`: fixed crash with detail normalmaps without octahedral encoding, when using the CPU backend or when using GPU and going near edited terrain (PR #913)
     - `VoxelLodTerrain`: fixed crash `"mesh_block_it != lod.mesh_map_state.map.end()" is false` that could occur in some cases with Clipbox streaming system (#914)
     - `VoxelMeshSDF`: fixed different result between `bake` and `bake_async` when not using floodfill mode (#898)
+    - `VoxelStreamRegionFiles`: saving a block no longer moves every block after it in the region file, and a crash while saving can no longer leave the header pointing at moved data
+
+- Breaking changes
+    - Region files now use version 4 of the region format (free sectors are allowed between blocks). Version 3 files still load, and are upgraded the first time they are written to. Older versions of the module can't open version 4 files.
 
 
 1.7 - 20/08/2026 - tag `v1.7`

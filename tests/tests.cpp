@@ -128,6 +128,9 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_block_serializer_corrupt_input);
 	VOXEL_TEST(test_region_file);
 	VOXEL_TEST(test_region_file_corrupt);
+	VOXEL_TEST(test_region_file_free_sectors);
+	VOXEL_TEST(test_region_file_v3_compatibility);
+	VOXEL_TEST(test_region_file_overlapping_blocks);
 	VOXEL_TEST(test_voxel_stream_region_files);
 	VOXEL_TEST(test_voxel_stream_region_files_lods);
 #ifdef VOXEL_ENABLE_FAST_NOISE_2
