@@ -14,6 +14,10 @@ Error erase_directory_contents_recursive(DirAccess &da) {
 	List<String> dirs;
 	List<String> files;
 
+	// The exposed DirAccess skips hidden files by default (like `.gdignore`), which would leave the directory not
+	// empty.
+	const bool prev_include_hidden = da.get_include_hidden();
+	da.set_include_hidden(true);
 	da.list_dir_begin();
 	String n = da.get_next();
 	while (!n.is_empty()) {
@@ -29,6 +33,7 @@ Error erase_directory_contents_recursive(DirAccess &da) {
 	}
 
 	da.list_dir_end();
+	da.set_include_hidden(prev_include_hidden);
 
 	for (const String &E : dirs) {
 		Error err = da.change_dir(E);
