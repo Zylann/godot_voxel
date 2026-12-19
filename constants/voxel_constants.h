@@ -9,6 +9,10 @@ namespace zylann::voxel::constants {
 // These constants are chosen so you don't accidentally blow up resource usage
 static const float MINIMUM_LOD_DISTANCE = 16.f;
 static const float MAXIMUM_LOD_DISTANCE = 128.f;
+// Refined nodes only exist around edits, so they can afford a split distance that keeps voxels near one pixel.
+// 352 is about 2 pixels at 1080p with a 75 degree vertical field of view.
+static const float DEFAULT_REFINEMENT_LOD_DISTANCE = 352.f;
+static const float MAXIMUM_REFINEMENT_LOD_DISTANCE = 1024.f;
 
 static const unsigned int MIN_BLOCK_SIZE = 16;
 static const unsigned int MAX_BLOCK_SIZE = 32;

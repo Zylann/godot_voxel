@@ -203,13 +203,17 @@ void VoxelTerrainMultiplayerSynchronizer::_b_receive_blocks(PackedByteArray mess
 		bpos.x = int16_t(mr.get_16());
 		bpos.y = int16_t(mr.get_16());
 		bpos.z = int16_t(mr.get_16());
-		const int voxel_data_size = mr.get_16();
+		const unsigned int voxel_data_size = mr.get_16();
 		// print_line(String("Client: receive block {0} data {1}").format(varray(bpos, voxel_data_size)));
+
+		// Sizes come from the message, so don't trust them
+		ZN_ASSERT_RETURN_MSG(!mr.has_error(), "Truncated block message");
+		ZN_ASSERT_RETURN_MSG(voxel_data_size <= mr.get_remaining_size(), "Truncated block message");
 
 		VoxelBuffer voxels(VoxelBuffer::ALLOCATOR_POOL);
 		ZN_ASSERT_RETURN(BlockSerializer::decompress_and_deserialize(mr.data.sub(mr.pos, voxel_data_size), voxels));
 
-		mr.pos += voxel_data_size;
+		mr.skip(voxel_data_size);
 
 		std::shared_ptr<VoxelBuffer> voxels_p = make_shared_instance<VoxelBuffer>(VoxelBuffer::ALLOCATOR_POOL);
 		*voxels_p = std::move(voxels);
@@ -229,7 +233,11 @@ void VoxelTerrainMultiplayerSynchronizer::_b_receive_area(PackedByteArray messag
 	pos.x = int32_t(mr.get_32());
 	pos.y = int32_t(mr.get_32());
 	pos.z = int32_t(mr.get_32());
-	const int voxel_data_size = mr.get_32();
+	const uint32_t voxel_data_size = mr.get_32();
+
+	// Sizes come from the message, so don't trust them
+	ZN_ASSERT_RETURN_MSG(!mr.has_error(), "Truncated area message");
+	ZN_ASSERT_RETURN_MSG(voxel_data_size <= mr.get_remaining_size(), "Truncated area message");
 
 	VoxelBuffer voxels(VoxelBuffer::ALLOCATOR_POOL);
 	ZN_ASSERT_RETURN(BlockSerializer::decompress_and_deserialize(mr.data.sub(mr.pos, voxel_data_size), voxels));

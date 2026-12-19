@@ -11,7 +11,7 @@ concurrency:
 
 # Global Cache Settings
 env:
-  GODOT_BASE_BRANCH: "4.7-stable"
+  GODOT_BASE_BRANCH: "4.8-stable"
   SCONS_CACHE_LIMIT_GB: 4
 
 jobs:
@@ -68,6 +68,12 @@ jobs:
           architecture: 'x64'
 
       # Setup scons, print python version and scons version info, so if anything is broken it won't run the build.
+      # Godot 4.8 requires the .NET 10 SDK.
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
       - name: Configuring Python packages
         run: |
           python -c "import sys; print(sys.version)"
@@ -148,6 +154,12 @@ jobs:
           architecture: 'x64'
 
       # Setup scons, print python version and scons version info, so if anything is broken it won't run the build.
+      # Godot 4.8 requires the .NET 10 SDK.
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
       - name: Configuring Python packages
         run: |
           python -c "import sys; print(sys.version)"
@@ -229,6 +241,12 @@ jobs:
           architecture: 'x64'
 
       # Setup scons, print python version and scons version info, so if anything is broken it won't run the build.
+      # Godot 4.8 requires the .NET 10 SDK.
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
       - name: Configuring Python packages
         run: |
           python -c "import sys; print(sys.version)"

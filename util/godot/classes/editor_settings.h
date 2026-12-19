@@ -5,11 +5,7 @@
 
 #include "../core/version.h"
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 4
-#include <editor/editor_settings.h>
-#else
 #include <editor/settings/editor_settings.h>
-#endif
 
 #elif defined(ZN_GODOT_EXTENSION)
 #include <godot_cpp/classes/editor_settings.hpp>

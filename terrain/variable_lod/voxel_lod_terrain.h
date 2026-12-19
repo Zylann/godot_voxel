@@ -59,6 +59,19 @@ public:
 	void set_secondary_lod_distance(float p_lod_distance);
 	float get_secondary_lod_distance() const;
 
+	// Below this LOD, only edited areas are subdivided. 0 disables it.
+	void set_refinement_lod(int p_lod_index);
+	int get_refinement_lod() const;
+
+	void set_refinement_lod_distance(float p_lod_distance);
+	float get_refinement_lod_distance() const;
+
+	static float get_lod_distance_for_pixel_error(
+			float vertical_fov_degrees,
+			float viewport_height_pixels,
+			float pixel_error
+	);
+
 	void set_lod_count(int p_lod_count);
 	int get_lod_count() const;
 
@@ -218,6 +231,12 @@ public:
 	Array debug_raycast_mesh_block(Vector3 world_origin, Vector3 world_direction) const;
 	Dictionary debug_get_data_block_info(Vector3 fbpos, int lod_index) const;
 	Dictionary debug_get_mesh_block_info(Vector3 fbpos, int lod_index) const;
+	// Internal, used by tests
+	VoxelMeshBlockInfo get_mesh_block_info(Vector3i bpos, unsigned int lod_index) const;
+
+	inline const MeshBlockCollisionSettings &get_mesh_block_collision_settings() const {
+		return _collision_settings;
+	}
 	Array debug_get_octree_positions() const;
 	Array debug_get_octrees_detailed() const;
 
@@ -300,6 +319,14 @@ protected:
 	void _on_render_layers_mask_changed() override;
 
 private:
+	// Calls `f(VoxelMeshBlockVLT &)` for every mesh block of every LOD.
+	template <typename F>
+	void for_each_mesh_block(F f) {
+		for (VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map : _mesh_maps_per_lod) {
+			mesh_map.for_each_block(f);
+		}
+	}
+
 	void process(float delta);
 	void apply_quick_reloading_blocks();
 	void apply_main_thread_update_tasks();
@@ -333,7 +360,7 @@ private:
 
 	void save_all_modified_blocks(bool with_copy, std::shared_ptr<AsyncDependencyTracker> tracker) override;
 
-	void process_deferred_collision_updates(uint32_t timeout_msec);
+	void process_deferred_collision_updates(uint32_t timeout_usec);
 	void process_fading_blocks(float delta);
 
 	struct LocalCameraInfo {
@@ -400,9 +427,7 @@ private:
 	StdVector<FadingOutMesh> _fading_out_meshes;
 
 	unsigned int _collision_lod_count = 0;
-	unsigned int _collision_layer = 1;
-	unsigned int _collision_mask = 1;
-	float _collision_margin = constants::DEFAULT_COLLISION_MARGIN;
+	MeshBlockCollisionSettings _collision_settings{ constants::DEFAULT_COLLISION_MARGIN, 1, 1 };
 	int _collision_update_delay = 0;
 	FixedArray<StdVector<Vector3i>, constants::MAX_LOD> _deferred_collision_updates_per_lod;
 

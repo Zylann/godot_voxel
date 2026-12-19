@@ -248,7 +248,8 @@ void build_regular_mesh(
 							(sdf_data[data_index + n001] > isolevel) == s &&
 							(sdf_data[data_index + n011] > isolevel) == s &&
 							(sdf_data[data_index + n101] > isolevel) == s &&
-							(sdf_data[data_index + n111] > isolevel) == s) {
+							(sdf_data[data_index + n111] > isolevel) == s
+					) {
 						// Not crossing the isolevel, this cell won't produce any geometry.
 						// We must figure this out as fast as possible, because it will happen a lot.
 						continue;
@@ -434,8 +435,8 @@ void build_regular_mesh(
 							if (cell_border_mask > 0) {
 								secondary = get_secondary_position(primaryf, normal, lod_index, block_size);
 								vertex_border_mask =
-										(get_border_mask(p0, block_size_scaled) & get_border_mask(p1, block_size_scaled)
-										);
+										(get_border_mask(p0, block_size_scaled) &
+										 get_border_mask(p1, block_size_scaled));
 							}
 
 							cell_vertex_indices[vertex_index] = output.add_vertex(
@@ -561,18 +562,17 @@ void build_regular_mesh(
 						// Physics3DServer requires Jolt to re-index it. This is not only a waste of time, but also,
 						// Jolt eliminates vertices at the same location or below a hardcoded threshold in the process.
 						// This in turn causes further issues, as degenerate or microscopic triangles cause the
-						// same errors, instead of just being ignored. So a workaround is to actively remove those
-						// triangles here, at the cost of extra CPU work.
+						// same errors, instead of just being ignored.
 						//
-						// Note, this workaround means there can be unused vertices in the final mesh.
-						// Another workaround could have been to alter the SDF to never have 0, but that would not
-						// cover the case of triangles that are too thin.
+						// Current state: triangles are NOT removed here, the code below is commented out and
+						// `effective_triangle_count` always equals `triangle_count`. Degenerate triangles are instead
+						// prevented by `edge_clamp_margin` (default 0.02), which keeps vertex interpolation away from
+						// cell corners (`t` is never 0 or 1), so vertices from a zero corner don't collapse together.
+						// With a margin of 0, degenerate triangles can come back.
 						//
-						// Profiling results, in average time per chunk (16^3).
+						// Profiling results when the removal below was enabled, in average time per chunk (16^3).
 						// With it: 75 us
 						// Without it: 65 us
-						// So fixing the 0.5% of meshes with at least 1 degenerate/superthin triangle isn't negligible
-						// unfortunately.
 						//
 						// About Jolt re-indexing meshes, see PR (abandoned?):
 						// https://github.com/godotengine/godot/pull/72868
@@ -803,7 +803,8 @@ void build_transition_mesh(
 						(sdf_data[data_index + fn21] > isolevel) == s && //
 						(sdf_data[data_index + fn02] > isolevel) == s && //
 						(sdf_data[data_index + fn12] > isolevel) == s && //
-						(sdf_data[data_index + fn22] > isolevel) == s) {
+						(sdf_data[data_index + fn22] > isolevel) == s
+				) {
 					// Not crossing the isolevel, this cell won't produce any geometry.
 					// We must figure this out as fast as possible, because it will happen a lot.
 					continue;
@@ -1125,32 +1126,13 @@ Span<const T> get_or_decompress_channel(const VoxelBuffer &voxels, StdVector<T> 
 // It must be done on the whole buffer to ensure consistency (and not after early cell rejection),
 // otherwise it can create gaps in the final mesh.
 //
-// Not used anymore for now, but if we get this problem again we may have to investigate.
+// That fix (`apply_zero_sdf_fix`) is no longer in the code; version control has it if the problem comes back.
 //
 // 2023/12/28 update:
 // Jolt physics really doesn't like degenerate meshes and throws errors, unlike GodotPhysics and Bullet. Entire meshes
 // can be like that because there could be a voxel buffer filled with > 0 SDF, except one which is zero, and since zero
 // is considered "inside", case 223 triggers and produces a bunch of vertices at the exact same position.
-// Fixed for now by eliminating triangles.
-//
-/*template <typename Sdf_T>
-Span<const Sdf_T> apply_zero_sdf_fix(Span<const Sdf_T> p_sdf_data) {
-	ZN_PROFILE_SCOPE();
-
-	static thread_local StdVector<Sdf_T> s_sdf_backing_buffer;
-	StdVector<Sdf_T> &sdf_data = s_sdf_backing_buffer;
-
-	sdf_data.resize(p_sdf_data.size());
-	memcpy(sdf_data.data(), p_sdf_data.data(), p_sdf_data.size());
-
-	for (auto it = sdf_data.begin(); it != sdf_data.end(); ++it) {
-		if (*it == get_isolevel<Sdf_T>()) {
-			// Assuming Sdf_T is an integer. Might not be needed for floats.
-			*it += 1;
-		}
-	}
-	return to_span_const(sdf_data);
-}*/
+// Fixed for now by clamping vertex interpolation away from cell corners (see `edge_clamp_margin`).
 
 // TODO Candidate for temp allocator
 StdVector<uint16_t> &get_tls_weights_backing_buffer_u16() {
@@ -1227,12 +1209,8 @@ inline void build_regular_mesh_dispatch_sd(
 		} break;
 
 		case VoxelBuffer::DEPTH_64_BIT: {
-			static bool s_once = false;
-			if (s_once == false) {
-				s_once = true;
-				ZN_PRINT_ERROR("Double-precision SDF channel is not supported");
-				// Not worth growing executable size for relatively pointless double-precision sdf
-			}
+			// Not worth growing executable size for relatively pointless double-precision sdf
+			ZN_PRINT_ERROR_ONCE("Double-precision SDF channel is not supported");
 		} break;
 
 		default:

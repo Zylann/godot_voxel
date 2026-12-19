@@ -35,28 +35,12 @@ void get_shader_parameter_list(const RID &shader_rid, StdVector<ShaderParameterI
 }
 
 String get_current_rendering_method_name() {
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 4
 	RenderingServer *rs = RenderingServer::get_singleton();
 	// RenderingServer can be null with `tests=yes`.
 	ZN_ASSERT_RETURN_V(rs != nullptr, "");
 
 	const String method_name = rs->get_current_rendering_method();
 	return method_name;
-
-#else
-	// See https://github.com/godotengine/godot/pull/85430
-
-#if defined(ZN_GODOT)
-	OS *os = OS::get_singleton();
-	ZN_ASSERT_RETURN_V(os != nullptr, "");
-	return os->get_current_rendering_method();
-
-#elif defined(ZN_GODOT_EXTENSION)
-	ZN_PRINT_WARNING("Unable to get current rendering method, Godot doesn't expose it.");
-	return "";
-#endif
-
-#endif
 }
 
 RenderMethod get_current_rendering_method() {
@@ -77,28 +61,12 @@ RenderMethod get_current_rendering_method() {
 }
 
 String get_current_rendering_driver_name() {
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 4
 	RenderingServer *rs = RenderingServer::get_singleton();
 	// RenderingServer can be null with `tests=yes`.
 	ZN_ASSERT_RETURN_V(rs != nullptr, "");
 
 	const String driver_name = rs->get_current_rendering_driver_name();
 	return driver_name;
-
-#else
-	// See https://github.com/godotengine/godot/pull/85430
-
-#if defined(ZN_GODOT)
-	OS *os = OS::get_singleton();
-	ZN_ASSERT_RETURN_V(os != nullptr, "");
-	return os->get_current_rendering_driver_name();
-
-#elif defined(ZN_GODOT_EXTENSION)
-	ZN_PRINT_WARNING("Unable to get current rendering driver name, Godot doesn't expose it.");
-	return "";
-#endif
-
-#endif
 }
 
 RenderDriverName get_current_rendering_driver() {

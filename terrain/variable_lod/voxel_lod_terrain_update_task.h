@@ -41,6 +41,14 @@ public:
 			_volume_id(p_volume_id),
 			_volume_transform(p_volume_transform) {}
 
+	~VoxelLodTerrainUpdateTask() {
+		// If the task gets destroyed without running (dropped from the thread pool), still signal completion,
+		// otherwise `wait_for_end_of_task()` would never return.
+		if (!_has_run && _update_data != nullptr) {
+			_update_data->notify_task_complete();
+		}
+	}
+
 	const char *get_debug_name() const override {
 		return "VoxelLodTerrainUpdate";
 	}
@@ -101,6 +109,7 @@ private:
 	std::shared_ptr<PriorityDependency::ViewersData> _shared_viewers_data;
 	VolumeID _volume_id;
 	Transform3D _volume_transform;
+	bool _has_run = false;
 };
 
 void update_transition_masks(

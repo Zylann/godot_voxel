@@ -21,7 +21,8 @@ GenerateBlockTask::GenerateBlockTask(const VoxelGenerator::BlockTaskParams &para
 		_block_size(params.block_size),
 		_drop_beyond_max_distance(params.drop_beyond_max_distance),
 #ifdef VOXEL_ENABLE_GPU
-		_use_gpu(params.use_gpu),
+		// Without a device the GPU task would never complete, so fall back to the CPU
+		_use_gpu(params.use_gpu && VoxelEngine::get_singleton().has_gpu_device_or_warn()),
 #endif
 		_priority_dependency(params.priority_dependency),
 		_stream_dependency(params.stream_dependency),

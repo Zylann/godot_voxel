@@ -106,12 +106,20 @@ private:
 		ThreadedTaskContext::Status status = ThreadedTaskContext::STATUS_COMPLETE;
 	};
 
+	struct TaskComparator {
+		inline bool operator()(const TaskItem &a, const TaskItem &b) const {
+			// Tasks with highest priority come last (easier pop back)
+			return a.cached_priority < b.cached_priority;
+		}
+	};
+
 	struct ThreadData {
 		Thread thread;
 		ThreadedTaskRunner *pool = nullptr;
 		uint32_t index = 0;
-		bool stop = false;
-		bool waiting = false;
+		// Read by other threads (`destroy_all_threads`, `wait_for_all_tasks`)
+		std::atomic_bool stop = { false };
+		std::atomic_bool waiting = { false };
 		State debug_state = STATE_STOPPED;
 		StdString name;
 		std::atomic<const char *> debug_running_task_name = { nullptr };
@@ -165,7 +173,8 @@ private:
 
 	// This boolean is also guarded with `_tasks_mutex`.
 	// Tasks marked as "serial" must be executed by only one thread at a time.
-	bool _is_serial_task_running = false;
+	// Written outside of the tasks mutex when a serial task completes, so it must be atomic
+	std::atomic_bool _is_serial_task_running = { false };
 
 	StdString _name;
 

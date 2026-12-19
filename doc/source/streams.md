@@ -110,7 +110,7 @@ This button will [kill the game's process](https://github.com/godotengine/godot/
 Save format specifications
 ----------------------------
 
-- [Region format](specs/region_format_v3.md)
+- [Region format](specs/region_format_v4.md)
 - [Block format](specs/block_format_v4.md)
 - [Instance format](specs/instances_format_v1.md)
 - [SQLite format](specs/sqlite_format_v1.md)

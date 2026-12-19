@@ -40,6 +40,8 @@ void LoadAllBlocksDataTask::apply_result() {
 				VoxelStream::FullLoadingResult::Block &rb = *it;
 
 				VoxelEngine::BlockDataOutput o;
+				// Blocks of the stream hold edits. Terrains mark them as edited based on this.
+				o.type = VoxelEngine::BlockDataOutput::TYPE_LOADED;
 				o.voxels = rb.voxels;
 #ifdef VOXEL_ENABLE_INSTANCER
 				o.instances = std::move(rb.instances_data);

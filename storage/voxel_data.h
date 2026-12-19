@@ -216,18 +216,6 @@ public:
 	}
 
 	// void op(Vector3i bpos, const VoxelDataBlock &block)
-	// template <typename F>
-	// void for_each_block_r(F op) const {
-	// 	const unsigned int lod_count = get_lod_count();
-	// 	for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
-	// 		const Lod &lod = _lods[lod_index];
-	// 		SpatialLock3D::Read srlock(lod.spatial_lock, BoxBounds3i::from_everywhere());
-	// 		RWLockRead rlock(lod.map_lock);
-	// 		lod.map.for_each_block(op);
-	// 	}
-	// }
-
-	// void op(Vector3i bpos, const VoxelDataBlock &block)
 	template <typename F>
 	void for_each_block_at_lod_r(F op, unsigned int lod_index) const {
 		const Lod &lod = _lods[lod_index];
@@ -400,6 +388,13 @@ private:
 #endif
 			const VoxelFormat format
 	);
+
+	// Generates one voxel with the generator, then applies modifiers to it if it is SDF.
+	VoxelSingleValue generate_single_with_modifiers(
+			VoxelGenerator &generator,
+			const Vector3i pos,
+			const unsigned int channel_index
+	) const;
 
 	static inline std::shared_ptr<VoxelBuffer> try_get_voxel_buffer_with_lock(
 			const Lod &data_lod,

@@ -37,8 +37,8 @@ void VoxelBlockyModelMesh::set_mesh(Ref<Mesh> mesh) {
 
 namespace {
 
-#ifdef TOOLS_ENABLED
-// Generate tangents based on UVs (won't be as good as properly imported tangents)
+// Generate tangents based on UVs (won't be as good as properly imported tangents).
+// Returns 4 floats per vertex. Vertices shared by several triangles get the tangent of the last one.
 PackedFloat32Array generate_tangents_from_uvs(
 		const PackedVector3Array &positions,
 		const PackedVector3Array &normals,
@@ -69,15 +69,18 @@ PackedFloat32Array generate_tangents_from_uvs(
 		tangent[2] = t[2];
 		tangent[3] = (math::dot(bt, math::cross(to_vec3f(normals[indices[i]]), t))) < 0 ? -1.0f : 1.0f;
 
-		tangents.append(tangent[0]);
-		tangents.append(tangent[1]);
-		tangents.append(tangent[2]);
-		tangents.append(tangent[3]);
+		// Write the triangle's tangent to each of its vertices, since tangents are read per vertex
+		for (int j = 0; j < 3; ++j) {
+			const int ti = indices[i + j] * 4;
+			tangents.set(ti, tangent[0]);
+			tangents.set(ti + 1, tangent[1]);
+			tangents.set(ti + 2, tangent[2]);
+			tangents.set(ti + 3, tangent[3]);
+		}
 	}
 
 	return tangents;
 }
-#endif
 
 void add(Span<Vector3> vectors, Vector3 rhs) {
 	for (Vector3 &v : vectors) {
@@ -319,7 +322,8 @@ void bake_mesh_geometry(
 			}
 		};
 
-#ifdef TOOLS_ENABLED
+		// Done in every build, not only in the editor: an exported game bakes models too, and would otherwise read
+		// tangents out of bounds.
 		const bool tangents_empty = (tangents.size() == 0);
 		if (tangents_empty && bake_tangents) {
 			if (uvs.size() == 0) {
@@ -341,7 +345,16 @@ void bake_mesh_geometry(
 
 			tangents = generate_tangents_from_uvs(positions, normals, uvs, indices);
 		}
-#endif
+
+		if (bake_tangents && tangents.size() < positions.size() * 4) {
+			ZN_PRINT_ERROR(
+					format("Voxel model has {} tangent values for {} vertices, 4 per vertex were expected. The model "
+						   "won't be baked.",
+						   tangents.size(),
+						   positions.size())
+			);
+			continue;
+		}
 
 		if (uvs.size() == 0) {
 			// TODO Properly generate UVs if there arent any

@@ -18,6 +18,7 @@ protected:
 	String _zn_get_save_extension() const override;
 	String _zn_get_resource_type() const override;
 	float _zn_get_priority() const override;
+	int _zn_get_format_version() const override;
 
 	void _zn_get_import_options(
 			StdVector<zylann::godot::ImportOptionWrapper> &out_options,

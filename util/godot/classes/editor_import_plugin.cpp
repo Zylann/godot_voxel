@@ -68,9 +68,7 @@ bool ZN_EditorImportPlugin::get_option_visibility(
 }
 
 Error ZN_EditorImportPlugin::import(
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 4
 		ResourceUID::ID p_source_id,
-#endif
 		const String &p_source_file,
 		const String &p_save_path,
 		const HashMap<StringName, Variant> &p_options,
@@ -89,11 +87,13 @@ Error ZN_EditorImportPlugin::import(
 	);
 }
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 3
 bool ZN_EditorImportPlugin::can_import_threaded() const {
 	return _zn_can_import_threaded();
 }
-#endif
+
+int ZN_EditorImportPlugin::get_format_version() const {
+	return _zn_get_format_version();
+}
 
 #elif defined(ZN_GODOT_EXTENSION)
 
@@ -185,11 +185,13 @@ Error ZN_EditorImportPlugin::_import(
 	);
 }
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 3
 bool ZN_EditorImportPlugin::_can_import_threaded() const {
 	return _zn_can_import_threaded();
 }
-#endif
+
+int32_t ZN_EditorImportPlugin::_get_format_version() const {
+	return _zn_get_format_version();
+}
 
 #endif
 
@@ -267,6 +269,10 @@ bool ZN_EditorImportPlugin::_zn_can_import_threaded() const {
 	// According to docs
 	// https://docs.godotengine.org/en/stable/classes/class_editorimportplugin.html#class-editorimportplugin-private-method-can-import-threaded
 	return true;
+}
+
+int ZN_EditorImportPlugin::_zn_get_format_version() const {
+	return 0;
 }
 
 } // namespace zylann::godot

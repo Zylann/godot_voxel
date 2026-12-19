@@ -27,12 +27,19 @@ inline Error stream_peer_get_data(StreamPeer &peer, Span<uint8_t> dst) {
 #if defined(ZN_GODOT)
 	return peer.get_data(dst.data(), dst.size());
 #elif defined(ZN_GODOT_EXTENSION)
-	PackedByteArray bytes = peer.get_data(dst.size());
-	copy_to(dst, bytes);
+	// Unlike in core, the exposed method returns `[Error, PackedByteArray]`
+	const Array result = peer.get_data(dst.size());
+	ERR_FAIL_COND_V(result.size() != 2, ERR_BUG);
+	const Error err = static_cast<Error>(int(result[0]));
+	if (err != OK) {
+		return err;
+	}
+	const PackedByteArray bytes = result[1];
 	if (int64_t(dst.size()) != bytes.size()) {
 		// That's what Godot returns in core
 		return ERR_INVALID_PARAMETER;
 	}
+	copy_to(dst, bytes);
 	return OK;
 #endif
 }

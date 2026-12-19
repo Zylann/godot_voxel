@@ -197,7 +197,7 @@ private:
 	float _max_scale = 1.f;
 	float _offset_along_normal = 0.f;
 
-	float _min_height = std::numeric_limits<float>::min();
+	float _min_height = std::numeric_limits<float>::lowest();
 	float _max_height = std::numeric_limits<float>::max();
 	float _min_height_falloff = 0.0f;
 	float _max_height_falloff = 0.0f;

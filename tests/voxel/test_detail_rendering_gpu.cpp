@@ -153,7 +153,7 @@ void test_normalmap_render_gpu() {
 	rd->submit();
 	rd->sync();
 
-	PackedByteArray atlas_texture_data = gpu_task->collect_texture_and_cleanup(*rd, storage_buffer_pool);
+	PackedByteArray atlas_texture_data = gpu_task->collect_texture_and_cleanup(gpu_task_context);
 
 	base_resources.clear(*rd);
 	storage_buffer_pool.clear();

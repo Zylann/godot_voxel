@@ -131,21 +131,48 @@ struct ByteSpanWithPosition {
 
 typedef MemoryWriterTemplate<ByteSpanWithPosition> MemoryWriterExistingBuffer;
 
+// Reads values from a byte span. Reads are bounds-checked in every build: a read past the end returns 0 and sets a
+// sticky error flag, which callers parsing untrusted data (saves, network) should test with `has_error()`.
 struct MemoryReader {
 	Span<const uint8_t> data;
 	size_t pos = 0;
 	// Using network-order by default
 	Endianness endianness = ENDIANNESS_BIG_ENDIAN;
+	// Set when a read went past the end of `data`. Never reset by reads.
+	bool error = false;
 
 	MemoryReader(Span<const uint8_t> p_data, Endianness p_endianness) : data(p_data), endianness(p_endianness) {}
 
+	inline bool has_error() const {
+		return error;
+	}
+
+	// Remaining bytes that can be read. 0 if `pos` was moved past the end.
+	inline size_t get_remaining_size() const {
+		return pos < data.size() ? data.size() - pos : 0;
+	}
+
+	// Returns true if `count` bytes can be read. Otherwise, sets the error flag and moves to the end.
+	inline bool check_read(size_t count) {
+		if (pos > data.size() || data.size() - pos < count) {
+			error = true;
+			pos = data.size();
+			return false;
+		}
+		return true;
+	}
+
 	inline uint8_t get_8() {
-		// ERR_FAIL_COND_V(pos >= data.size(), 0);
+		if (!check_read(sizeof(uint8_t))) {
+			return 0;
+		}
 		return data[pos++];
 	}
 
 	inline uint16_t get_16() {
-		// ERR_FAIL_COND_V(pos + 1 >= data.size(), 0);
+		if (!check_read(sizeof(uint16_t))) {
+			return 0;
+		}
 		uint16_t v;
 		if (endianness == ENDIANNESS_BIG_ENDIAN) {
 			v = (static_cast<uint16_t>(data[pos]) << 8) | data[pos + 1];
@@ -157,7 +184,9 @@ struct MemoryReader {
 	}
 
 	inline uint32_t get_32() {
-		// ERR_FAIL_COND_V(pos + 3 >= data.size(), 0);
+		if (!check_read(sizeof(uint32_t))) {
+			return 0;
+		}
 		uint32_t v;
 		if (endianness == ENDIANNESS_BIG_ENDIAN) {
 			v = //
@@ -175,7 +204,9 @@ struct MemoryReader {
 	}
 
 	inline uint64_t get_64() {
-		// ERR_FAIL_COND_V(pos + 3 >= data.size(), 0);
+		if (!check_read(sizeof(uint64_t))) {
+			return 0;
+		}
 		uint64_t v;
 		if (endianness == ENDIANNESS_BIG_ENDIAN) {
 			v = //
@@ -211,18 +242,24 @@ struct MemoryReader {
 		return m.f;
 	}
 
+	// Reads up to the size of `p_dst` and returns how many bytes were read. A short read sets the error flag.
 	inline size_t get_buffer(Span<uint8_t> p_dst) {
-#ifdef DEBUG_ENABLED
-		ZN_ASSERT(pos <= data.size());
-#endif
-		size_t end = pos + p_dst.size();
-		if (end > data.size()) {
-			end = data.size();
+		const size_t len = get_remaining_size() < p_dst.size() ? get_remaining_size() : p_dst.size();
+		if (len < p_dst.size()) {
+			error = true;
 		}
-		const size_t len = end - pos;
-		memcpy(p_dst.data(), &data[pos], len);
+		if (len > 0) {
+			memcpy(p_dst.data(), data.data() + pos, len);
+		}
 		pos += len;
 		return len;
+	}
+
+	// Moves the read position forward. Moving past the end sets the error flag.
+	inline void skip(size_t count) {
+		if (check_read(count)) {
+			pos += count;
+		}
 	}
 
 	// For API compatibility

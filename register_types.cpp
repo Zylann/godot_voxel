@@ -8,6 +8,7 @@
 #include "edition/voxel_tool_buffer.h"
 #include "edition/voxel_tool_lod_terrain.h"
 #include "edition/voxel_tool_terrain.h"
+#include "engine/voxel_engine.h"
 #include "engine/voxel_engine_gd.h"
 #include "generators/graph/node_type_db.h"
 #include "generators/graph/voxel_generator_graph.h"
@@ -105,6 +106,8 @@
 #include "util/godot/classes/engine.h"
 #include "util/godot/classes/os.h" // for get_command_line_arguments
 #include "util/godot/classes/project_settings.h"
+#include "util/godot/classes/rendering_device.h"
+#include "util/godot/classes/rendering_server.h"
 #include "util/godot/core/class_db.h"
 // Just for size reminders
 #include "util/godot/classes/control.h"
@@ -376,9 +379,9 @@ void initialize_voxel_module(ModuleInitializationLevel p_level) {
 #endif
 
 #ifdef ZN_GODOT_EXTENSION
-		// TODO GDX: I don't want to expose these classes, but there is no way not to expose them
-		ClassDB::register_class<ZN_GodotThreadHelper>();
-		ClassDB::register_class<VoxelEngineUpdater>();
+		// Internal classes are registered so the engine can use them, but they are not exposed to users.
+		ClassDB::register_internal_class<ZN_GodotThreadHelper>();
+		ClassDB::register_internal_class<VoxelEngineUpdater>();
 #endif
 
 		print_size_reminders();
@@ -391,7 +394,8 @@ void initialize_voxel_module(ModuleInitializationLevel p_level) {
 			);
 		}
 #else
-		// TODO GDX: Not possible to access the default `RenderingDevice` to query its limits
+		// Extension builds can only access the default `RenderingDevice` once Godot is fully initialized, see
+		// `on_extension_startup`.
 #endif
 
 #ifdef ZN_GODOT
@@ -617,6 +621,29 @@ void uninitialize_voxel_module(ModuleInitializationLevel p_level) {
 }
 
 #ifdef ZN_GODOT_EXTENSION
+
+namespace {
+// Called once Godot is fully initialized (Godot 4.5+), which is earlier and more reliable than waiting for a terrain
+// node to enter the tree. Servers are not available yet during class registration in extensions.
+// See https://github.com/godotengine/godot-cpp/issues/1180
+void on_extension_startup() {
+	using namespace zylann::voxel;
+
+	// The engine singleton is created during the scene initialization level, which has run by now.
+	VoxelEngine::get_singleton().try_initialize_gpu_features();
+
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs != nullptr) {
+		RenderingDevice *rd = rs->get_rendering_device();
+		if (rd != nullptr) {
+			ZN_PRINT_VERBOSE(zylann::format(
+					"TextureArray max layers: {}", rd->limit_get(RenderingDevice::LIMIT_MAX_TEXTURE_ARRAY_LAYERS)
+			));
+		}
+	}
+}
+} // namespace
+
 extern "C" {
 // Library entry point
 GDExtensionBool GDE_EXPORT voxel_library_init(
@@ -629,6 +656,7 @@ GDExtensionBool GDE_EXPORT voxel_library_init(
 	init_obj.register_initializer(initialize_voxel_module);
 	init_obj.register_terminator(uninitialize_voxel_module);
 	init_obj.set_minimum_library_initialization_level(godot::MODULE_INITIALIZATION_LEVEL_SCENE);
+	init_obj.register_startup_callback(on_extension_startup);
 
 	return init_obj.init();
 }

@@ -160,7 +160,7 @@ void VoxelInstancer::_notification(int p_what) {
 				if (vlt != nullptr) {
 					vlt->set_instancer(nullptr);
 				} else {
-					VoxelTerrain *vt = Object::cast_to<VoxelTerrain>(get_parent());
+					VoxelTerrain *vt = Object::cast_to<VoxelTerrain>(_parent);
 					if (vt != nullptr) {
 						vt->set_instancer(nullptr);
 					}
@@ -264,9 +264,9 @@ void VoxelInstancer::process_task_results() {
 
 	const Transform3D parent_transform = get_global_transform();
 
-	const int data_block_size_base = (1 << _parent_mesh_block_size_po2);
 	const int mesh_block_size_base = (1 << _parent_mesh_block_size_po2);
-	const int render_to_data_factor = mesh_block_size_base / data_block_size_base;
+	const int render_to_data_factor = get_render_to_data_factor();
+	ZN_ASSERT_RETURN(render_to_data_factor == 1 || render_to_data_factor == 2);
 
 	for (InstanceLoadingTaskOutput &output : results) {
 		auto layer_it = _layers.find(output.layer_id);
@@ -950,7 +950,7 @@ void VoxelInstancer::regenerate_layer(uint16_t layer_id, bool regenerate_blocks)
 		}
 	}
 
-	const int render_to_data_factor = 1 << (_parent_mesh_block_size_po2 - _parent_mesh_block_size_po2);
+	const int render_to_data_factor = get_render_to_data_factor();
 	ERR_FAIL_COND(render_to_data_factor <= 0 || render_to_data_factor > 2);
 
 	struct L {
@@ -1054,7 +1054,7 @@ void VoxelInstancer::regenerate_layer(uint16_t layer_id, bool regenerate_blocks)
 
 		if (render_to_data_factor == 2 && octant_mask != 0xff) {
 			// Complete transforms with edited ones
-			L::extract_octant_transforms(block, transform_cache, ~octant_mask, mesh_block_size);
+			L::extract_octant_transforms(block, transform_cache, ~octant_mask, lod_block_size);
 			// TODO What if these blocks had loaded data which wasn't yet uploaded for render?
 			// We may setup a local transform list as well since it's expensive to get it from VisualServer
 		}
@@ -1111,7 +1111,6 @@ void VoxelInstancer::update_layer_scenes(int layer_id) {
 	// This method is expected to run on a scene layer
 	VoxelInstanceLibrarySceneItem *item = Object::cast_to<VoxelInstanceLibrarySceneItem>(*item_base);
 	ERR_FAIL_COND(item == nullptr);
-	const int data_block_size_po2 = _parent_data_block_size_po2;
 
 	for (unsigned int block_index = 0; block_index < _blocks.size(); ++block_index) {
 		Block &block = *_blocks[block_index];
@@ -1119,8 +1118,13 @@ void VoxelInstancer::update_layer_scenes(int layer_id) {
 		for (unsigned int instance_index = 0; instance_index < block.scene_instances.size(); ++instance_index) {
 			SceneInstance prev_instance = block.scene_instances[instance_index];
 			ERR_CONTINUE(prev_instance.root == nullptr);
+			const Transform3D transform = prev_instance.root->get_transform();
 			SceneInstance instance = create_scene_instance(
-					*item, instance_index, block_index, prev_instance.root->get_transform(), data_block_size_po2
+					*item,
+					instance_index,
+					block_index,
+					transform,
+					get_data_block_position_from_voxel(math::floor_to_int(transform.origin), block.lod_index)
 			);
 			ERR_CONTINUE(instance.root == nullptr);
 			block.scene_instances[instance_index] = instance;
@@ -1348,7 +1352,7 @@ void VoxelInstancer::on_mesh_block_exit(const Vector3i render_grid_position, con
 	const bool can_save = _parent != nullptr && _parent->get_stream().is_valid();
 
 	// Remove data blocks
-	const int render_to_data_factor = 1 << (_parent_mesh_block_size_po2 - _parent_data_block_size_po2);
+	const int render_to_data_factor = get_render_to_data_factor();
 	ERR_FAIL_COND(render_to_data_factor <= 0 || render_to_data_factor > 2);
 	const Vector3i data_min_pos = render_grid_position * render_to_data_factor;
 	const Vector3i data_max_pos = data_min_pos + Vector3iUtil::create(render_to_data_factor);
@@ -1507,7 +1511,7 @@ VoxelInstancer::SceneInstance VoxelInstancer::create_scene_instance(
 		int instance_index,
 		unsigned int block_index,
 		Transform3D transform,
-		int data_block_size_po2
+		Vector3i data_block_position
 ) {
 	SceneInstance instance;
 	ERR_FAIL_COND_V_MSG(
@@ -1535,7 +1539,7 @@ VoxelInstancer::SceneInstance VoxelInstancer::create_scene_instance(
 	instance.component->attach(this);
 	instance.component->set_instance_index(instance_index);
 	instance.component->set_render_block_index(block_index);
-	instance.component->set_data_block_position(math::floor_to_int(transform.origin) >> data_block_size_po2);
+	instance.component->set_data_block_position(data_block_position);
 
 	instance.root->set_transform(transform);
 
@@ -1699,8 +1703,6 @@ void VoxelInstancer::update_multimesh_block_colliders(
 
 	ZN_PROFILE_SCOPE();
 
-	const int data_block_size_po2 = _parent_data_block_size_po2;
-
 	// Add new bodies
 	for (unsigned int instance_index = 0; instance_index < transforms.size(); ++instance_index) {
 		const Transform3D local_transform = to_transform3(transforms[instance_index]);
@@ -1709,9 +1711,14 @@ void VoxelInstancer::update_multimesh_block_colliders(
 
 		VoxelInstancerRigidBody *body;
 
+		const Vector3i data_block_position =
+				get_data_block_position_from_voxel(math::floor_to_int(body_transform.origin), block.lod_index);
+
 		if (instance_index < block.bodies.size()) {
 			// Body already exists, we'll only update its properties
 			body = block.bodies[instance_index];
+			// The new transform may be in a different data block
+			body->set_data_block_position(data_block_position);
 
 		} else {
 			// Create body
@@ -1726,7 +1733,7 @@ void VoxelInstancer::update_multimesh_block_colliders(
 			body->attach(this);
 			body->set_instance_index(instance_index);
 			body->set_render_block_index(block_index);
-			body->set_data_block_position(math::floor_to_int(body_transform.origin) >> data_block_size_po2);
+			body->set_data_block_position(data_block_position);
 			body->set_collision_layer(settings.collision_layer);
 			body->set_collision_mask(settings.collision_mask);
 
@@ -1778,8 +1785,6 @@ void VoxelInstancer::update_scene_block_from_transforms(
 					)
 	);
 
-	const int data_block_size_po2 = _parent_data_block_size_po2;
-
 	// Add new instances
 	for (unsigned int instance_index = 0; instance_index < transforms.size(); ++instance_index) {
 		const Transform3D local_transform = to_transform3(transforms[instance_index]);
@@ -1787,13 +1792,21 @@ void VoxelInstancer::update_scene_block_from_transforms(
 
 		SceneInstance instance;
 
-		if (instance_index < static_cast<unsigned int>(block.bodies.size())) {
+		const Vector3i data_block_position =
+				get_data_block_position_from_voxel(math::floor_to_int(body_transform.origin), block.lod_index);
+
+		if (instance_index < static_cast<unsigned int>(block.scene_instances.size())) {
 			instance = block.scene_instances[instance_index];
+			ERR_CONTINUE(instance.root == nullptr);
 			instance.root->set_transform(body_transform);
+			if (instance.component != nullptr) {
+				// The new transform may be in a different data block
+				instance.component->set_data_block_position(data_block_position);
+			}
 
 		} else {
 			instance =
-					create_scene_instance(scene_item, instance_index, block_index, body_transform, data_block_size_po2);
+					create_scene_instance(scene_item, instance_index, block_index, body_transform, data_block_position);
 			ERR_CONTINUE(instance.root == nullptr);
 			block.scene_instances.push_back(instance);
 		}
@@ -1884,7 +1897,7 @@ SaveBlockDataTask *VoxelInstancer::save_block(
 	const int data_block_size = (1 << _parent_data_block_size_po2) << lod_index;
 	block_data->position_range = data_block_size;
 
-	const int render_to_data_factor = (1 << _parent_mesh_block_size_po2) / (1 << _parent_data_block_size_po2);
+	const int render_to_data_factor = get_render_to_data_factor();
 	ERR_FAIL_COND_V_MSG(render_to_data_factor < 1 || render_to_data_factor > 2, nullptr, "Unsupported block size");
 
 	const int render_block_size_base = (1 << _parent_mesh_block_size_po2);
@@ -2904,7 +2917,8 @@ void VoxelInstancer::on_body_removed(
 			if (action.is_valid()) {
 				// TODO Optimize: This is very slow the first time, and there is overhead even after that.
 				const Transform3D ltrans = multimesh->get_instance_transform(instance_index);
-				const Vector3i block_origin_in_voxels = data_block_position
+				// Multimesh transforms are local to the render block
+				const Vector3i block_origin_in_voxels = block.grid_position
 						<< (_parent_mesh_block_size_po2 + block.lod_index);
 				const Transform3D trans(ltrans.basis, ltrans.origin + Vector3(block_origin_in_voxels));
 				action.call(trans);
@@ -2991,6 +3005,17 @@ void VoxelInstancer::set_mesh_block_size_po2(unsigned int p_mesh_block_size_po2)
 
 void VoxelInstancer::set_data_block_size_po2(unsigned int p_data_block_size_po2) {
 	_parent_data_block_size_po2 = p_data_block_size_po2;
+}
+
+int VoxelInstancer::get_render_to_data_factor() const {
+	// Render blocks are never smaller than data blocks
+	ZN_ASSERT_RETURN_V(_parent_mesh_block_size_po2 >= _parent_data_block_size_po2, 1);
+	return 1 << (_parent_mesh_block_size_po2 - _parent_data_block_size_po2);
+}
+
+Vector3i VoxelInstancer::get_data_block_position_from_voxel(const Vector3i voxel_position, const unsigned int lod_index)
+		const {
+	return voxel_position >> (_parent_data_block_size_po2 + lod_index);
 }
 
 int VoxelInstancer::get_library_item_id_from_render_block_index(unsigned int render_block_index) const {

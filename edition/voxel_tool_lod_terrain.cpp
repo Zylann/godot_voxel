@@ -402,8 +402,7 @@ void VoxelToolLodTerrain::stamp_sdf(
 			Transform3D(Basis().scaled(Vector3(local_aabb.size / buffer.get_size())), local_aabb.position);
 	const Transform3D buffer_to_world = box_to_world * buffer_to_box;
 
-	// TODO Support other depths, format should be accessible from the volume
-	ops::SdfOperation16bit<ops::SdfUnion, ops::SdfBufferShape> op;
+	ops::SdfOperation<ops::SdfUnion, ops::SdfBufferShape> op;
 	op.op.strength = get_sdf_strength();
 	op.shape.world_to_buffer = buffer_to_world.affine_inverse();
 	op.shape.buffer_size = buffer.get_size();

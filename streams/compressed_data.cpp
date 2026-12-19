@@ -10,11 +10,29 @@
 
 namespace zylann::voxel::CompressedData {
 
+namespace {
+// Upper bound for formats whose compression ratio is not bounded (Zstd can compress long runs extremely well).
+// The decompressed size comes from the data, which can be corrupt, so it must not be trusted for allocation as-is.
+constexpr int64_t MAX_DECOMPRESSED_SIZE = 1024 * 1024 * 1024;
+
+// LZ4 can't expand data by more than about 255 times
+int64_t get_lz4_max_decompressed_size(size_t compressed_size) {
+	return static_cast<int64_t>(compressed_size) * 255 + 16;
+}
+} // namespace
+
 bool decompress_lz4(MemoryReader &f, Span<const uint8_t> src, StdVector<uint8_t> &dst) {
 	const int64_t decompressed_size = f.get_32();
+	ZN_ASSERT_RETURN_V(!f.has_error(), false);
 	ZN_ASSERT_RETURN_V(decompressed_size >= 0, false);
 
 	const int header_size = sizeof(uint8_t) + sizeof(uint32_t);
+	ZN_ASSERT_RETURN_V(src.size() >= static_cast<size_t>(header_size), false);
+	ZN_ASSERT_RETURN_V_MSG(
+			decompressed_size <= get_lz4_max_decompressed_size(src.size() - header_size),
+			false,
+			format("Invalid decompressed size {} for {} bytes of LZ4 data", decompressed_size, src.size() - header_size)
+	);
 
 	dst.resize(decompressed_size);
 
@@ -37,7 +55,13 @@ bool decompress_lz4(MemoryReader &f, Span<const uint8_t> src, StdVector<uint8_t>
 
 bool decompress_gd(MemoryReader &f, StdVector<uint8_t> &dst, const FileAccess::CompressionMode mode) {
 	const int64_t decompressed_size = f.get_32();
+	ZN_ASSERT_RETURN_V(!f.has_error(), false);
 	ZN_ASSERT_RETURN_V(decompressed_size >= 0, false);
+	ZN_ASSERT_RETURN_V_MSG(
+			decompressed_size <= MAX_DECOMPRESSED_SIZE,
+			false,
+			format("Decompressed size {} is larger than the supported maximum", decompressed_size)
+	);
 
 	const Span<const uint8_t> src_comp = f.data.sub(f.pos);
 	PackedByteArray pba_src;
@@ -61,6 +85,8 @@ bool decompress_gd(MemoryReader &f, StdVector<uint8_t> &dst, const FileAccess::C
 
 bool decompress(Span<const uint8_t> src, StdVector<uint8_t> &dst) {
 	ZN_PROFILE_SCOPE();
+
+	ZN_ASSERT_RETURN_V_MSG(src.size() > 0, false, "Empty compressed data");
 
 	MemoryReader f(src, ENDIANNESS_LITTLE_ENDIAN);
 

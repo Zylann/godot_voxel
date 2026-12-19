@@ -108,7 +108,14 @@ private:
 	uint32_t get_sector_count_from_bytes(uint32_t size_in_bytes) const;
 
 	void pad_to_sector_size(FileAccess &f);
-	void remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count);
+	uint64_t get_sector_offset(uint32_t sector_index) const;
+
+	void build_sector_map();
+	// Marks `count` free consecutive sectors as used and returns the index of the first one. Free sectors between
+	// blocks are reused first; otherwise sectors are added at the end of the file.
+	uint32_t allocate_sectors(uint32_t count);
+	void free_sectors(uint32_t begin, uint32_t count);
+	Error save_block_info(FileAccess &f, unsigned int lut_index);
 
 	bool migrate_to_latest(FileAccess &f);
 	bool migrate_from_v2_to_v3(FileAccess &f, RegionFormat &format);
@@ -127,19 +134,11 @@ private:
 
 	Header _header;
 
-	struct Vector3u16 {
-		uint16_t x;
-		uint16_t y;
-		uint16_t z;
-
-		Vector3u16(Vector3i p) : x(p.x), y(p.y), z(p.z) {}
-	};
-
-	// TODO Is it ever read?
-	// List of sectors in the order they appear in the file,
-	// and which position their block is. The same block can span multiple sectors.
-	// This is essentially a reverse table of `Header::blocks`.
-	StdVector<Vector3u16> _sectors;
+	// For each sector of the file, 1 if a block uses it, 0 if it is free. Built from the header when the file is
+	// opened. Its size is the number of sectors the file uses, so free sectors at the end are not included.
+	StdVector<uint8_t> _used_sectors;
+	// False if two blocks of the header claim the same sector, in which case writing is refused.
+	bool _sector_map_valid = false;
 	uint32_t _blocks_begin_offset;
 	String _file_path;
 };

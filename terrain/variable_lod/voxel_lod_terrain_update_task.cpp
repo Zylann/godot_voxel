@@ -98,7 +98,7 @@ void request_block_generate(
 			data_block_size,
 			shared_viewers_data,
 			volume_transform,
-			settings.lod_distance
+			settings.get_octree_split_distance()
 	);
 
 	IThreadedTask *task = stream_dependency->generator->create_block_task(params);
@@ -149,7 +149,7 @@ void request_block_load(
 				data_block_size,
 				shared_viewers_data,
 				volume_transform,
-				settings.lod_distance
+				settings.get_octree_split_distance()
 		);
 
 		const bool request_instances = false;
@@ -383,7 +383,7 @@ void send_mesh_requests(
 					mesh_block_size,
 					shared_viewers_data,
 					volume_transform,
-					settings.lod_distance
+					settings.get_octree_split_distance()
 			);
 
 			task_scheduler.push_main_task(task);
@@ -650,6 +650,11 @@ void VoxelLodTerrainUpdateTask::flush_pending_lod_edits(
 		state.edit_notifications.edited_voxel_areas_lod0.clear();
 	}
 
+	if (tls_modified_voxel_areas_lod0.size() > 0) {
+		// Edits can add refined areas
+		state.octree_streaming.refinement_mask_dirty = true;
+	}
+
 	// Update all data LODs
 	// tls_updated_block_locations.clear();
 	data.update_lods(to_span(tls_modified_lod0_blocks), nullptr);
@@ -879,12 +884,14 @@ void VoxelLodTerrainUpdateTask::run(ThreadedTaskContext &ctx) {
 	ZN_PROFILE_SCOPE();
 
 	struct SetCompleteOnScopeExit {
-		std::atomic_bool &_complete;
-		SetCompleteOnScopeExit(std::atomic_bool &b) : _complete(b) {}
+		VoxelLodTerrainUpdateData &_update_data;
+		SetCompleteOnScopeExit(VoxelLodTerrainUpdateData &ud) : _update_data(ud) {}
 		~SetCompleteOnScopeExit() {
-			_complete = true;
+			_update_data.notify_task_complete();
 		}
 	};
+
+	_has_run = true;
 
 #ifdef DEV_ENABLED
 	CRASH_COND(_update_data == nullptr);
@@ -922,7 +929,7 @@ void VoxelLodTerrainUpdateTask::run(ThreadedTaskContext &ctx) {
 	}
 #endif
 
-	SetCompleteOnScopeExit scoped_complete(update_data.task_is_complete);
+	SetCompleteOnScopeExit scoped_complete(update_data);
 
 	CRASH_COND_MSG(update_data.task_is_complete, "Expected only one update task to run on a given volume");
 	MutexLock mutex_lock(update_data.completion_mutex);

@@ -116,6 +116,16 @@ void DirectStaticBody::set_collision_mask(int mask) {
 	PhysicsServer3D::get_singleton()->body_set_collision_mask(_body, mask);
 }
 
+uint32_t DirectStaticBody::get_collision_layer() const {
+	ERR_FAIL_COND_V(!_body.is_valid(), 0);
+	return PhysicsServer3D::get_singleton()->body_get_collision_layer(_body);
+}
+
+uint32_t DirectStaticBody::get_collision_mask() const {
+	ERR_FAIL_COND_V(!_body.is_valid(), 0);
+	return PhysicsServer3D::get_singleton()->body_get_collision_mask(_body);
+}
+
 void DirectStaticBody::set_debug(bool enabled, World3D *world) {
 	ERR_FAIL_COND(world == nullptr);
 

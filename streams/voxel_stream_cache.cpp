@@ -72,6 +72,11 @@ bool VoxelStreamCache::load_instance_block(
 		lod.rw_lock.read_unlock();
 		return false;
 
+	} else if (!it->second.has_instances) {
+		// Has a block in cache but there is no instance data, will have to query
+		lod.rw_lock.read_unlock();
+		return false;
+
 	} else {
 		// In cache, serve it
 
@@ -104,16 +109,45 @@ void VoxelStreamCache::save_instance_block(
 		b.position = position;
 		b.lod = lod_index;
 		b.instances = std::move(instances);
+		b.has_instances = true;
 		lod.blocks.insert(std::make_pair(position, std::move(b)));
 		++_count;
 
 	} else {
 		// Cached already, overwrite
 		it->second.instances = std::move(instances);
+		it->second.has_instances = true;
 	}
 }
 
 #endif
+
+void VoxelStreamCache::restore_block(Block &&block) {
+	ZN_ASSERT_RETURN(block.lod >= 0 && block.lod < static_cast<int>(_cache.size()));
+	Lod &lod = _cache[block.lod];
+	RWLockWrite wlock(lod.rw_lock);
+	auto it = lod.blocks.find(block.position);
+
+	if (it == lod.blocks.end()) {
+		const Vector3i position = block.position;
+		lod.blocks.insert(std::make_pair(position, std::move(block)));
+		++_count;
+		return;
+	}
+
+	Block &newer = it->second;
+	if (!newer.has_voxels && block.has_voxels) {
+		newer.has_voxels = true;
+		newer.voxels_deleted = block.voxels_deleted;
+		block.voxels.move_to(newer.voxels);
+	}
+#ifdef VOXEL_ENABLE_INSTANCER
+	if (!newer.has_instances && block.has_instances) {
+		newer.has_instances = true;
+		newer.instances = std::move(block.instances);
+	}
+#endif
+}
 
 unsigned int VoxelStreamCache::get_indicative_block_count() const {
 	return _count;

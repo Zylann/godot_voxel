@@ -871,6 +871,10 @@ void VoxelMesherCubes::build(VoxelMesher::Output &output, const VoxelMesher::Inp
 					// Note: even though this code may run in a thread, I'm not locking the palette at all because
 					// it stores colors in a fixed-size array, and reading the wrong color won't cause any serious
 					// problem. It's not supposed to change often in game anyways. If it does, better use shader mode.
+					if (i >= VoxelColorPalette::MAX_COLORS) {
+						// 16-bit values beyond the palette are treated as empty, rather than aliasing to `i % 256`
+						return Color8(0, 0, 0, 0);
+					}
 					return palette.get_color8(i);
 				}
 			};
@@ -937,8 +941,12 @@ void VoxelMesherCubes::build(VoxelMesher::Output &output, const VoxelMesher::Inp
 			struct GetIndexFromPalette {
 				VoxelColorPalette &palette;
 				Color8 operator()(uint64_t i) const {
+					if (i >= VoxelColorPalette::MAX_COLORS) {
+						// 16-bit values beyond the palette are treated as empty, rather than aliasing to `i % 256`
+						return Color8(0, 0, 0, 0);
+					}
 					// Still providing alpha because it allows to separate the opaque and transparent surfaces
-					return Color8(i, 0, 0, palette.get_color8(i).a);
+					return Color8(static_cast<uint8_t>(i), 0, 0, palette.get_color8(i).a);
 				}
 			};
 			const GetIndexFromPalette get_index_from_palette{ **params.palette };

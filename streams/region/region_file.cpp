@@ -1,8 +1,10 @@
 #include "region_file.h"
 #include "../../streams/voxel_block_serializer.h"
+#include "../../util/errors.h"
 #include "../../util/godot/core/array.h"
 #include "../../util/godot/core/string.h"
 #include "../../util/io/log.h"
+#include "../../util/math/funcs.h"
 #include "../../util/profiling.h"
 #include "../../util/string/format.h"
 #include "file_utils.h"
@@ -11,7 +13,14 @@
 namespace zylann::voxel {
 
 namespace {
-const uint8_t FORMAT_VERSION = 3;
+// Version 4 has the same layout as version 3. The difference is that sectors may be free: blocks are no longer packed
+// one after the other, so there can be unused sectors between them. Older versions of the module assume packed
+// sectors when writing, so they must not write into version 4 files, which they refuse because of the version number.
+const uint8_t FORMAT_VERSION = 4;
+
+// Version 3 is like 4, except sectors are always packed (no free sectors between blocks). Such files are valid version
+// 4 files, so they are read as-is, and only their version number is changed on the first write.
+const uint8_t FORMAT_VERSION_LEGACY_3 = 3;
 
 // Version 2 is like 3, but does not include any format information
 const uint8_t FORMAT_VERSION_LEGACY_2 = 2;
@@ -134,8 +143,12 @@ bool load_header(
 	ERR_FAIL_COND_V(strcmp(magic.data(), FORMAT_REGION_MAGIC) != 0, false);
 
 	const uint8_t version = f.get_8();
+	if (version != FORMAT_VERSION && version != FORMAT_VERSION_LEGACY_3 && version != FORMAT_VERSION_LEGACY_2) {
+		ZN_PRINT_ERROR(format("Unsupported region file version {}", int(version)));
+		return false;
+	}
 
-	if (version == FORMAT_VERSION) {
+	if (version == FORMAT_VERSION || version == FORMAT_VERSION_LEGACY_3) {
 		out_format.block_size_po2 = f.get_8();
 
 		out_format.region_size.x = f.get_8();
@@ -242,42 +255,7 @@ Error RegionFile::open(const String &fpath, bool create_if_not_found) {
 
 	_file_access = f;
 
-	// Precalculate location of sectors and which block they contain.
-	// This will be useful to know when sectors get moved on insertion and removal
-
-	struct BlockInfoAndIndex {
-		RegionBlockInfo b;
-		unsigned int i;
-	};
-
-	// Filter only present blocks and keep the index around because it represents the 3D position of the block
-	StdVector<BlockInfoAndIndex> blocks_sorted_by_offset;
-	for (unsigned int i = 0; i < _header.blocks.size(); ++i) {
-		const RegionBlockInfo b = _header.blocks[i];
-		if (b.data != 0) {
-			BlockInfoAndIndex p;
-			p.b = b;
-			p.i = i;
-			blocks_sorted_by_offset.push_back(p);
-		}
-	}
-
-	std::sort(
-			blocks_sorted_by_offset.begin(),
-			blocks_sorted_by_offset.end(),
-			[](const BlockInfoAndIndex &a, const BlockInfoAndIndex &b) {
-				return a.b.get_sector_index() < b.b.get_sector_index();
-			}
-	);
-
-	CRASH_COND(_sectors.size() != 0);
-	for (unsigned int i = 0; i < blocks_sorted_by_offset.size(); ++i) {
-		const BlockInfoAndIndex b = blocks_sorted_by_offset[i];
-		Vector3i bpos = get_block_position_from_index(b.i);
-		for (unsigned int j = 0; j < b.b.get_sector_count(); ++j) {
-			_sectors.push_back(bpos);
-		}
-	}
+	build_sector_map();
 
 #ifdef DEBUG_ENABLED
 	debug_check();
@@ -299,7 +277,8 @@ Error RegionFile::close() {
 		}
 		_file_access.unref();
 	}
-	_sectors.clear();
+	_used_sectors.clear();
+	_sector_map_valid = false;
 	return err;
 }
 
@@ -354,7 +333,6 @@ Error RegionFile::load_block(const Vector3i position, VoxelBuffer &out_block) {
 		return ERR_DOES_NOT_EXIST;
 	}
 
-	ERR_FAIL_COND_V(out_block.get_size() != out_block.get_size(), ERR_INVALID_PARAMETER);
 	// Configure block format
 	for (unsigned int channel_index = 0; channel_index < _header.format.channel_depths.size(); ++channel_index) {
 		out_block.set_channel_depth(channel_index, _header.format.channel_depths[channel_index]);
@@ -365,13 +343,31 @@ Error RegionFile::load_block(const Vector3i position, VoxelBuffer &out_block) {
 
 	f.seek(block_begin);
 
-	unsigned int block_data_size = f.get_32();
-	CRASH_COND(f.eof_reached());
+	const unsigned int block_data_size = f.get_32();
+	ERR_FAIL_COND_V_MSG(
+			f.eof_reached(),
+			ERR_FILE_CORRUPT,
+			String("Region file truncated while reading block {0} in {1}").format(varray(position, _file_path))
+	);
+	// The block can't be larger than the sectors the header gives it
+	ERR_FAIL_COND_V_MSG(
+			sizeof(uint32_t) + block_data_size > block_info.get_sector_count() * _header.format.sector_size,
+			ERR_FILE_CORRUPT,
+			String("Block {0} in {1} has a size larger than its sectors").format(varray(position, _file_path))
+	);
 
 	ERR_FAIL_COND_V_MSG(
 			!BlockSerializer::decompress_and_deserialize(f, block_data_size, out_block),
 			ERR_PARSE_ERROR,
 			String("Failed to read block {0}").format(varray(position))
+	);
+
+	// Blocks of a region file all have the size given by its format
+	ERR_FAIL_COND_V_MSG(
+			out_block.get_size() != Vector3iUtil::create(1 << _header.format.block_size_po2),
+			ERR_FILE_CORRUPT,
+			String("Block {0} in {1} has an unexpected size {2}")
+					.format(varray(position, _file_path, out_block.get_size()))
 	);
 
 	return OK;
@@ -388,111 +384,85 @@ Error RegionFile::save_block(
 	ERR_FAIL_COND_V(_file_access.is_null(), ERR_FILE_CANT_WRITE);
 	FileAccess &f = **_file_access;
 
-	// We should be allowed to migrate before write operations
+	// We should be allowed to migrate before write operations. This also makes sure the file is marked with the
+	// version allowing free sectors before any is created.
 	if (_header.version != FORMAT_VERSION) {
 		ERR_FAIL_COND_V(migrate_to_latest(f) == false, ERR_UNAVAILABLE);
 	}
+
+	ERR_FAIL_COND_V_MSG(
+			!_sector_map_valid,
+			ERR_FILE_CORRUPT,
+			String("Region file {0} has overlapping blocks, it can't be written to").format(varray(_file_path))
+	);
 
 	const unsigned int lut_index = get_block_index_in_header(position);
 	ERR_FAIL_COND_V(lut_index >= _header.blocks.size(), ERR_INVALID_PARAMETER);
 	RegionBlockInfo &block_info = _header.blocks[lut_index];
 
-	if (block_info.data == 0) {
-		// The block isn't in the file yet, append at the end
+	BlockSerializer::SerializeResult res = BlockSerializer::serialize_and_compress(block, compression_mode);
+	ERR_FAIL_COND_V(!res.success, ERR_INVALID_PARAMETER);
+	const StdVector<uint8_t> &data = res.data;
+	const size_t written_size = sizeof(uint32_t) + data.size();
 
-		const unsigned int end_offset = _blocks_begin_offset + _sectors.size() * _header.format.sector_size;
-		f.seek(end_offset);
-		const unsigned int block_offset = f.get_position();
-		// Check position matches the sectors rule
-		CRASH_COND((block_offset - _blocks_begin_offset) % _header.format.sector_size != 0);
+	const uint32_t new_sector_count = get_sector_count_from_bytes(written_size);
+	ERR_FAIL_COND_V(new_sector_count < 1, ERR_BUG);
+	ERR_FAIL_COND_V_MSG(
+			new_sector_count > RegionBlockInfo::MAX_SECTOR_COUNT,
+			ERR_OUT_OF_MEMORY,
+			String("Block {0} is too large to be saved in a region file with sector size {1}")
+					.format(varray(position, _header.format.sector_size))
+	);
 
-		BlockSerializer::SerializeResult res = BlockSerializer::serialize_and_compress(block, compression_mode);
-		ERR_FAIL_COND_V(!res.success, ERR_INVALID_PARAMETER);
-		f.store_32(res.data.size());
-		const unsigned int written_size = sizeof(uint32_t) + res.data.size();
-		zylann::godot::store_buffer(f, to_span(res.data));
+	// The block is always written to sectors it doesn't currently occupy, and the header is updated only after that.
+	// So if the process stops at any point, the header refers either to the old data or to the new data, both intact.
+	// No other block is ever moved.
+	const RegionBlockInfo old_block_info = block_info;
 
-		const unsigned int end_pos = f.get_position();
-		CRASH_COND_MSG(
-				written_size != (end_pos - block_offset),
-				String("written_size: {0}, block_offset: {1}, end_pos: {2}")
-						.format(varray(written_size, block_offset, end_pos))
+	const uint32_t new_sector_index = allocate_sectors(new_sector_count);
+	if (new_sector_index + new_sector_count - 1 > RegionBlockInfo::MAX_SECTOR_INDEX) {
+		free_sectors(new_sector_index, new_sector_count);
+		ZN_PRINT_ERROR(format("Region file {} is full", _file_path));
+		return ERR_OUT_OF_MEMORY;
+	}
+
+	const uint64_t block_offset = get_sector_offset(new_sector_index);
+	f.seek(block_offset);
+	f.store_32(data.size());
+	zylann::godot::store_buffer(f, to_span(data));
+
+	const uint64_t end_pos = f.get_position();
+	if (written_size != (end_pos - block_offset)) {
+		free_sectors(new_sector_index, new_sector_count);
+		ZN_PRINT_ERROR(
+				format("Failed to write block {} in {}: written_size: {}, block_offset: {}, end_pos: {}",
+					   position,
+					   _file_path,
+					   written_size,
+					   block_offset,
+					   end_pos)
 		);
+		return ERR_FILE_CANT_WRITE;
+	}
+
+	if (new_sector_index + new_sector_count == _used_sectors.size()) {
+		// Written at the end of the file: make the file end at a sector boundary
 		pad_to_sector_size(f);
+	}
 
-		block_info.set_sector_index((block_offset - _blocks_begin_offset) / _header.format.sector_size);
-		block_info.set_sector_count(get_sector_count_from_bytes(written_size));
+	block_info.data = 0;
+	block_info.set_sector_index(new_sector_index);
+	block_info.set_sector_count(new_sector_count);
+	const Error header_err = save_block_info(f, lut_index);
+	if (header_err != OK) {
+		// The header may still refer to the old sectors, so keep them
+		block_info = old_block_info;
+		free_sectors(new_sector_index, new_sector_count);
+		return header_err;
+	}
 
-		for (unsigned int i = 0; i < block_info.get_sector_count(); ++i) {
-			_sectors.push_back(position);
-		}
-
-		_header_modified = true;
-
-	} else {
-		// The block is already in the file
-
-		CRASH_COND(_sectors.size() == 0);
-
-		const int old_sector_index = block_info.get_sector_index();
-		const int old_sector_count = block_info.get_sector_count();
-		CRASH_COND(old_sector_count < 1);
-
-		BlockSerializer::SerializeResult res = BlockSerializer::serialize_and_compress(block, compression_mode);
-		ERR_FAIL_COND_V(!res.success, ERR_INVALID_PARAMETER);
-		const StdVector<uint8_t> &data = res.data;
-		const size_t written_size = sizeof(uint32_t) + data.size();
-
-		const int new_sector_count = get_sector_count_from_bytes(written_size);
-		CRASH_COND(new_sector_count < 1);
-
-		if (new_sector_count <= old_sector_count) {
-			// We can write the block at the same spot
-
-			if (new_sector_count < old_sector_count) {
-				// The block now uses less sectors, we can compact others.
-				remove_sectors_from_block(position, old_sector_count - new_sector_count);
-				_header_modified = true;
-			}
-
-			const size_t block_offset = _blocks_begin_offset + old_sector_index * _header.format.sector_size;
-			f.seek(block_offset);
-
-			f.store_32(data.size());
-			zylann::godot::store_buffer(f, to_span(data));
-
-			const size_t end_pos = f.get_position();
-			CRASH_COND(written_size != (end_pos - block_offset));
-
-		} else {
-			// The block now uses more sectors, we have to move others.
-			// Note: we could shift blocks forward, but we can also remove the block entirely and rewrite it at the end.
-			// Need to investigate if it's worth implementing forward shift instead.
-			// TODO Prefer doing an end swap kind of thing?
-
-			// This also shifts the rest of the file so the freed sectors may get re-occupied.
-			remove_sectors_from_block(position, old_sector_count);
-
-			const size_t block_offset = _blocks_begin_offset + _sectors.size() * _header.format.sector_size;
-			f.seek(block_offset);
-
-			f.store_32(data.size());
-			zylann::godot::store_buffer(f, to_span(data));
-
-			const size_t end_pos = f.get_position();
-			CRASH_COND(written_size != (end_pos - block_offset));
-
-			pad_to_sector_size(f);
-
-			block_info.set_sector_index(_sectors.size());
-			for (int i = 0; i < new_sector_count; ++i) {
-				_sectors.push_back(Vector3u16(position));
-			}
-
-			_header_modified = true;
-		}
-
-		block_info.set_sector_count(new_sector_count);
+	if (old_block_info.data != 0) {
+		free_sectors(old_block_info.get_sector_index(), old_block_info.get_sector_count());
 	}
 
 	return OK;
@@ -503,89 +473,110 @@ void RegionFile::pad_to_sector_size(FileAccess &f) {
 	if (rpos == 0) {
 		return;
 	}
-	CRASH_COND(rpos < 0);
+	ZN_ASSERT_RETURN(rpos > 0);
 	const int64_t pad = int64_t(_header.format.sector_size) - (rpos - 1) % int64_t(_header.format.sector_size) - 1;
-	CRASH_COND(pad < 0);
-	for (int64_t i = 0; i < pad; ++i) {
-		// Virtual function called many times, hmmmm...
-		f.store_8(0);
+	ZN_ASSERT_RETURN(pad >= 0);
+	if (pad == 0) {
+		return;
+	}
+	// One write instead of one virtual call per byte
+	StdVector<uint8_t> zeros;
+	zeros.resize(pad, 0);
+	zylann::godot::store_buffer(f, to_span(zeros));
+}
+
+uint64_t RegionFile::get_sector_offset(uint32_t sector_index) const {
+	return uint64_t(_blocks_begin_offset) + uint64_t(sector_index) * _header.format.sector_size;
+}
+
+void RegionFile::build_sector_map() {
+	// Sectors used by blocks are found from the header. Every other sector before the last used one is free.
+	_used_sectors.clear();
+	_sector_map_valid = true;
+
+	for (unsigned int i = 0; i < _header.blocks.size(); ++i) {
+		const RegionBlockInfo b = _header.blocks[i];
+		if (b.data == 0) {
+			continue;
+		}
+		const uint32_t begin = b.get_sector_index();
+		const uint32_t end = begin + b.get_sector_count();
+		if (end > _used_sectors.size()) {
+			_used_sectors.resize(end, 0);
+		}
+		for (uint32_t si = begin; si < end; ++si) {
+			if (_used_sectors[si] != 0) {
+				// Two blocks claim the same sector. Writing could then overwrite another block, so it is refused.
+				// Reading is still allowed.
+				if (_sector_map_valid) {
+					ZN_PRINT_ERROR(format(
+							"Region file {} is corrupt: block {} overlaps another block at sector {}. Writing to this "
+							"file is disabled.",
+							_file_path,
+							get_block_position_from_index(i),
+							si
+					));
+				}
+				_sector_map_valid = false;
+			}
+			_used_sectors[si] = 1;
+		}
 	}
 }
 
-void RegionFile::remove_sectors_from_block(Vector3i block_pos, unsigned int p_sector_count) {
-	ZN_PROFILE_SCOPE();
+uint32_t RegionFile::allocate_sectors(uint32_t count) {
+	ZN_ASSERT(count > 0);
 
-	// Removes sectors from a block, starting from the last ones.
-	// So if a block has 5 sectors and we remove 2, the first 3 will be preserved.
-	// Then all following sectors are moved earlier in the file to fill the gap.
-
-	CRASH_COND(_file_access.is_null());
-	CRASH_COND(p_sector_count <= 0);
-
-	FileAccess &f = **_file_access;
-	const unsigned int sector_size = _header.format.sector_size;
-	const unsigned int old_end_offset = _blocks_begin_offset + _sectors.size() * sector_size;
-
-	const unsigned int block_index = get_block_index_in_header(block_pos);
-	CRASH_COND(block_index >= _header.blocks.size());
-	RegionBlockInfo &block_info = _header.blocks[block_index];
-
-	unsigned int src_offset =
-			_blocks_begin_offset + (block_info.get_sector_index() + block_info.get_sector_count()) * sector_size;
-
-	unsigned int dst_offset = src_offset - p_sector_count * sector_size;
-
-	CRASH_COND(_sectors.size() < p_sector_count);
-	CRASH_COND(src_offset - sector_size < dst_offset);
-	CRASH_COND(block_info.get_sector_index() + p_sector_count > _sectors.size());
-	CRASH_COND(p_sector_count > block_info.get_sector_count());
-	CRASH_COND(dst_offset < _blocks_begin_offset);
-
-	StdVector<uint8_t> temp;
-	temp.resize(sector_size);
-
-	// TODO There might be a faster way to shrink a file
-	// Erase sectors from file
-	while (src_offset < old_end_offset) {
-		f.seek(src_offset);
-		const size_t read_bytes = zylann::godot::get_buffer(f, to_span(temp));
-		CRASH_COND(read_bytes != sector_size); // Corrupted file
-
-		f.seek(dst_offset);
-		zylann::godot::store_buffer(f, to_span(temp));
-
-		src_offset += sector_size;
-		dst_offset += sector_size;
-	}
-
-	// TODO We need to truncate the end of the file since we effectively shortened it,
-	// but FileAccess doesn't have any function to do that... so can't rely on EOF either
-
-	// Erase sectors from cache
-	_sectors.erase(
-			_sectors.begin() + (block_info.get_sector_index() + block_info.get_sector_count() - p_sector_count),
-			_sectors.begin() + (block_info.get_sector_index() + block_info.get_sector_count())
-	);
-
-	const unsigned int old_sector_index = block_info.get_sector_index();
-
-	// Reduce sectors of current block in header.
-	if (block_info.get_sector_count() > p_sector_count) {
-		block_info.set_sector_count(block_info.get_sector_count() - p_sector_count);
-	} else {
-		// Block removed
-		block_info.data = 0;
-	}
-
-	// Shift sector index of following blocks
-	if (old_sector_index < _sectors.size()) {
-		for (unsigned int i = 0; i < _header.blocks.size(); ++i) {
-			RegionBlockInfo &b = _header.blocks[i];
-			if (b.data != 0 && b.get_sector_index() > old_sector_index) {
-				b.set_sector_index(b.get_sector_index() - p_sector_count);
+	// First fit in free sectors between blocks
+	uint32_t run_begin = 0;
+	uint32_t run_length = 0;
+	for (uint32_t si = 0; si < _used_sectors.size(); ++si) {
+		if (_used_sectors[si] != 0) {
+			run_length = 0;
+			continue;
+		}
+		if (run_length == 0) {
+			run_begin = si;
+		}
+		++run_length;
+		if (run_length == count) {
+			for (uint32_t i = run_begin; i < run_begin + count; ++i) {
+				_used_sectors[i] = 1;
 			}
+			return run_begin;
 		}
 	}
+
+	// Otherwise at the end. If the last sectors are free, extend them.
+	const uint32_t begin = run_length > 0 ? run_begin : _used_sectors.size();
+	_used_sectors.resize(begin + count, 0);
+	for (uint32_t i = begin; i < begin + count; ++i) {
+		_used_sectors[i] = 1;
+	}
+	return begin;
+}
+
+void RegionFile::free_sectors(uint32_t begin, uint32_t count) {
+	ZN_ASSERT_RETURN(begin + count <= _used_sectors.size());
+	for (uint32_t i = begin; i < begin + count; ++i) {
+		_used_sectors[i] = 0;
+	}
+	// Free sectors at the end are not part of the file anymore, the next block written at the end will go there.
+	// Note: the file is not truncated, because `FileAccess` can't do that.
+	while (_used_sectors.size() > 0 && _used_sectors.back() == 0) {
+		_used_sectors.pop_back();
+	}
+}
+
+Error RegionFile::save_block_info(FileAccess &f, unsigned int lut_index) {
+	// Writes only the entry of one block in the header, which sits right before the first sector
+	const uint64_t table_offset =
+			uint64_t(_blocks_begin_offset) - uint64_t(_header.blocks.size()) * sizeof(RegionBlockInfo);
+	f.seek(table_offset + uint64_t(lut_index) * sizeof(RegionBlockInfo));
+	// TODO Deal with endianness, this should be little-endian (same as the whole header)
+	f.store_32(_header.blocks[lut_index].data);
+	ERR_FAIL_COND_V(f.get_error() != OK && f.get_error() != ERR_FILE_EOF, ERR_FILE_CANT_WRITE);
+	return OK;
 }
 
 bool RegionFile::save_header(FileAccess &f) {
@@ -636,7 +627,16 @@ bool RegionFile::migrate_to_latest(FileAccess &f) {
 	// }
 
 	if (version == FORMAT_VERSION_LEGACY_2) {
+		// This writes the latest version directly, since v3 to v4 changes nothing in the layout
 		ERR_FAIL_COND_V(!migrate_from_v2_to_v3(f, _header.format), false);
+		version = FORMAT_VERSION;
+	}
+
+	if (version == FORMAT_VERSION_LEGACY_3) {
+		// Same layout, only the version number changes. That has to be written before any sector becomes free.
+		ZN_PRINT_VERBOSE(zylann::format("Migrating region file {} from v3 to v4", _file_path));
+		_header.version = FORMAT_VERSION;
+		ERR_FAIL_COND_V(!save_header(f), false);
 		version = FORMAT_VERSION;
 	}
 

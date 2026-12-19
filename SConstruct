@@ -69,7 +69,11 @@ godot_cpp_path = os.environ.get("GODOT_CPP_PATH", "D:/PROJETS/INFO/GODOT/Engine/
 # Dependency on GodotCpp.
 # Use the same cross-platform configurations.
 # TODO GDX: Make sure this isn't doing too much?
-env = SConscript(godot_cpp_path + "/SConstruct", {"api_version": "4.5"})
+# The Godot API version extension builds target. Binaries load in this version of Godot and later.
+# Keep `compatibility_minimum` in `project/addons/zylann.voxel/voxel.gdextension` in sync with it.
+# GodotCpp's SConstruct reads it with `Import("api_version")`.
+godot_api_version = "4.5"
+env = SConscript(godot_cpp_path + "/SConstruct", {"api_version": godot_api_version})
 
 # TODO GDX: Adding our variables produces a warning when provided.
 # "WARNING: Unknown SCons variables were passed and will be ignored"

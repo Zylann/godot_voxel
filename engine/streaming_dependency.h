@@ -3,6 +3,7 @@
 
 #include "../generators/voxel_generator.h"
 #include "../streams/voxel_stream.h"
+#include <atomic>
 
 namespace zylann::voxel {
 
@@ -13,7 +14,8 @@ namespace zylann::voxel {
 struct StreamingDependency {
 	Ref<VoxelStream> stream;
 	Ref<VoxelGenerator> generator;
-	bool valid = true;
+	// Written by the main thread and read by worker threads
+	std::atomic_bool valid = { true };
 
 	static void reset(
 			std::shared_ptr<StreamingDependency> &ref,

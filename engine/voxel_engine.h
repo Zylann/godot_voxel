@@ -238,6 +238,13 @@ public:
 	}
 
 	uint32_t get_pending_gpu_tasks_count() const;
+
+	// Thread-safe. True if GPU tasks can run. When false, GPU tasks are discarded, so features that have a CPU path
+	// must use it instead.
+	bool has_gpu_device() const;
+	// Same as `has_gpu_device`, but prints a warning the first time it returns false. Use where the user explicitly
+	// asked for a GPU feature.
+	bool has_gpu_device_or_warn() const;
 #endif
 
 	void process();

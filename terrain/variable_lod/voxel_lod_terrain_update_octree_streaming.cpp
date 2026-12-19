@@ -24,7 +24,7 @@ void process_unload_data_blocks_sliding_box(
 	const int data_block_size = data.get_block_size();
 	const int data_block_size_po2 = data.get_block_size_po2();
 	const int data_block_region_extent = p_viewer_pos_valid
-			? VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, data_block_size)
+			? VoxelEngine::get_octree_lod_block_region_extent(settings.get_octree_split_distance(), data_block_size)
 			: 0; // No viewer
 	const Box3i bounds_in_voxels = data.get_bounds();
 
@@ -131,7 +131,7 @@ void process_unload_mesh_blocks_sliding_box(
 	const int mesh_block_size_po2 = settings.mesh_block_size_po2;
 	const int mesh_block_size = 1 << mesh_block_size_po2;
 	const int mesh_block_region_extent = p_viewer_pos_valid
-			? VoxelEngine::get_octree_lod_block_region_extent(settings.lod_distance, mesh_block_size)
+			? VoxelEngine::get_octree_lod_block_region_extent(settings.get_octree_split_distance(), mesh_block_size)
 			: 0; // No viewer
 	const int lod_count = data.get_lod_count();
 	const Box3i bounds_in_voxels = data.get_bounds();
@@ -430,30 +430,6 @@ bool check_block_mesh_updated(
 	return true;
 }
 
-VoxelLodTerrainUpdateData::MeshBlockState &insert_new(
-		StdUnorderedMap<Vector3i, VoxelLodTerrainUpdateData::MeshBlockState> &mesh_map,
-		Vector3i pos
-) {
-#ifdef DEBUG_ENABLED
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	static VoxelLodTerrainUpdateData::MeshBlockState s_default;
-	ERR_FAIL_COND_V(mesh_map.find(pos) != mesh_map.end(), s_default);
-#endif
-	// C++ standard says if the element is not present, it will be default-constructed.
-	// So here is how to insert a default, non-movable struct into an unordered_map.
-	// https://stackoverflow.com/questions/22229773/map-unordered-map-with-non-movable-default-constructible-value-type
-	VoxelLodTerrainUpdateData::MeshBlockState &block = mesh_map[pos];
-
-	// This approach doesn't compile, had to workaround with the writing [] operator.
-	/*
-	auto p = lod.mesh_map_state.map.emplace(pos, VoxelLodTerrainUpdateData::MeshBlockState());
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	CRASH_COND(p.second == false);
-	*/
-
-	return block;
-}
-
 bool check_block_loaded_and_meshed(
 		VoxelLodTerrainUpdateData::State &state,
 		const VoxelLodTerrainUpdateData::Settings &settings,
@@ -514,7 +490,7 @@ bool check_block_loaded_and_meshed(
 		// If this ever becomes a source of contention with the main thread's `apply_mesh_update`,
 		// we could defer additions to the end of octree fitting.
 		RWLockWrite wlock(lod.mesh_map_state.map_lock);
-		mesh_block = &insert_new(lod.mesh_map_state.map, p_mesh_block_pos);
+		mesh_block = &insert_new_mesh_block_state(lod.mesh_map_state.map, p_mesh_block_pos);
 		mesh_block->mesh_viewers.add();
 		mesh_block->collision_viewers.add();
 	} else {
@@ -522,6 +498,55 @@ bool check_block_loaded_and_meshed(
 	}
 
 	return check_block_mesh_updated(state, data, *mesh_block, p_mesh_block_pos, lod_index, blocks_to_load, settings);
+}
+
+// Rebuilds the set of nodes allowed to split below the refinement LOD, from edited LOD 0 blocks.
+// Returns true if the mask was rebuilt.
+bool update_refinement_mask(
+		VoxelLodTerrainUpdateData::OctreeStreamingState &os,
+		const VoxelLodTerrainUpdateData::Settings &settings,
+		const VoxelData &data
+) {
+	const unsigned int lod_count = data.get_lod_count();
+
+	if (!settings.is_refinement_enabled()) {
+		if (os.refinement_mask.get_lod_count() != 0) {
+			os.refinement_mask.clear();
+			return true;
+		}
+		return false;
+	}
+
+	// Blocks loaded by the full load were edited before, so they refine too
+	const bool full_load_just_completed = data.is_full_load_completed() && !os.refinement_mask_built_after_full_load;
+
+	if (!os.refinement_mask_dirty && !full_load_just_completed && os.refinement_mask.get_lod_count() == lod_count) {
+		return false;
+	}
+
+	ZN_PROFILE_SCOPE();
+
+	const int mesh_block_size_po2 = settings.mesh_block_size_po2;
+	const int data_block_size_po2 = data.get_block_size_po2();
+	ZN_ASSERT_RETURN_V(mesh_block_size_po2 >= data_block_size_po2, false);
+	const int data_to_mesh_shift = mesh_block_size_po2 - data_block_size_po2;
+
+	static thread_local StdVector<Vector3i> tls_edited_mesh_blocks;
+	tls_edited_mesh_blocks.clear();
+
+	data.for_each_block_at_lod_r(
+			[data_to_mesh_shift](const Vector3i &bpos, const VoxelDataBlock &block) {
+				if (block.is_edited()) {
+					tls_edited_mesh_blocks.push_back(bpos >> data_to_mesh_shift);
+				}
+			},
+			0
+	);
+
+	os.refinement_mask.build(to_span(tls_edited_mesh_blocks), lod_count);
+	os.refinement_mask_dirty = false;
+	os.refinement_mask_built_after_full_load = data.is_full_load_completed();
+	return true;
 }
 
 void process_octrees_fitting(
@@ -538,6 +563,10 @@ void process_octrees_fitting(
 	const int octree_leaf_node_size = mesh_block_size;
 	const unsigned int lod_count = data.get_lod_count();
 
+	if (update_refinement_mask(state.octree_streaming, settings, data)) {
+		state.octree_streaming.force_update_octrees_next_update = true;
+	}
+
 	const bool force_update_octrees = state.octree_streaming.force_update_octrees_next_update;
 	state.octree_streaming.force_update_octrees_next_update = false;
 
@@ -551,6 +580,9 @@ void process_octrees_fitting(
 	state.octree_streaming.local_viewer_pos_previous_octree_update = p_viewer_pos;
 
 	const float lod_distance_octree_space = settings.lod_distance / octree_leaf_node_size;
+	const float refinement_lod_distance_octree_space = settings.refinement_lod_distance / octree_leaf_node_size;
+	// 0 when refinement is disabled
+	const unsigned int refinement_lod = settings.refinement_lod;
 
 	unsigned int blocked_octree_nodes = 0;
 
@@ -571,8 +603,31 @@ void process_octrees_fitting(
 			Vector3i block_offset_lod0;
 			unsigned int blocked_count = 0;
 			float lod_distance_octree_space;
+			float refinement_lod_distance_octree_space;
+			unsigned int refinement_lod;
+			const RefinementMask &refinement_mask;
 			Vector3 viewer_pos_octree_space;
 			uint32_t &lods_to_update_transitions;
+
+			// Tells if a node should be split, whether or not its children are ready.
+			// The node is subdivided either because it is close enough, or because it is close enough and has edited
+			// voxels under it. Below the refinement LOD, only the latter applies.
+			bool should_split(Vector3i node_pos, int lod_index) const {
+				if ((refinement_lod == 0 || static_cast<unsigned int>(lod_index) > refinement_lod) &&
+					LodOctree::is_below_split_distance(
+							node_pos, lod_index, viewer_pos_octree_space, lod_distance_octree_space
+					)) {
+					return true;
+				}
+				if (refinement_lod == 0) {
+					return false;
+				}
+				const Vector3i bpos = node_pos + (block_offset_lod0 >> lod_index);
+				return refinement_mask.contains(bpos, lod_index) &&
+						LodOctree::is_below_split_distance(
+								node_pos, lod_index, viewer_pos_octree_space, refinement_lod_distance_octree_space
+						);
+			}
 
 			void create_child(Vector3i node_pos, int lod_index, LodOctree::NodeData &node_data) {
 				VoxelLodTerrainUpdateData::Lod &lod = state.lods[lod_index];
@@ -642,9 +697,7 @@ void process_octrees_fitting(
 
 			bool can_split(Vector3i node_pos, int lod_index, LodOctree::NodeData &node_data) {
 				ZN_PROFILE_SCOPE();
-				if (!LodOctree::is_below_split_distance(
-							node_pos, lod_index, viewer_pos_octree_space, lod_distance_octree_space
-					)) {
+				if (!should_split(node_pos, lod_index)) {
 					return false;
 				}
 				const int child_lod_index = lod_index - 1;
@@ -680,9 +733,7 @@ void process_octrees_fitting(
 
 			bool can_join(Vector3i node_pos, int parent_lod_index) {
 				ZN_PROFILE_SCOPE();
-				if (LodOctree::is_below_split_distance(
-							node_pos, parent_lod_index, viewer_pos_octree_space, lod_distance_octree_space
-					)) {
+				if (should_split(node_pos, parent_lod_index)) {
 					return false;
 				}
 				// Can only unsubdivide if the parent mesh is ready
@@ -722,6 +773,9 @@ void process_octrees_fitting(
 									  block_offset_lod0,
 									  0,
 									  lod_distance_octree_space,
+									  refinement_lod_distance_octree_space,
+									  refinement_lod,
+									  state.octree_streaming.refinement_mask,
 									  relative_viewer_pos / octree_leaf_node_size,
 									  lods_to_update_transitions };
 		VoxelLodTerrainUpdateData::OctreeItem &item = octree_it->second;

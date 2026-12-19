@@ -1,6 +1,7 @@
 #include "voxel_modifier_stack.h"
 #include "../edition/funcs.h"
 #include "../util/dstack.h"
+#include "../util/math/conv.h"
 #include "../util/math/vector3.h"
 #include "../util/profiling.h"
 
@@ -218,7 +219,12 @@ void VoxelModifierStack::apply(VoxelBuffer &voxels, AABB aabb) const {
 			}
 
 			// Get modifier bounds in voxels
-			Box3i modifier_box(math::floor(modifier_aabb.position * w_to_v), math::ceil(modifier_aabb.size * w_to_v));
+			// Round the min and max separately: rounding the size can lose the last voxel when the AABB doesn't start
+			// on a voxel boundary
+			Box3i modifier_box = Box3i::from_min_max(
+					math::floor_to_int(modifier_aabb.position * w_to_v),
+					math::ceil_to_int((modifier_aabb.position + modifier_aabb.size) * w_to_v)
+			);
 			modifier_box.clip(Box3i(origin_voxels, voxels.get_size()));
 			const Vector3i local_origin_in_voxels = modifier_box.position - origin_voxels;
 

@@ -541,8 +541,8 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 
 #ifdef VOXEL_ENABLE_INSTANCER
 	StdVector<uint8_t> &temp_data = get_tls_temp_block_data();
-#endif
 	StdVector<uint8_t> &temp_compressed_data = get_tls_temp_compressed_block_data();
+#endif
 
 	const BlockLocation::CoordinateFormat coordinate_format = p_connection->get_meta().coordinate_format;
 	const Box3i coordinate_range = BlockLocation::get_coordinate_range(coordinate_format);
@@ -550,12 +550,16 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 
 	const CompressedData::Compression compression_mode = _compression_mode;
 
-	// TODO Needs better error rollback handling
+	// Blocks taken out of the cache are kept here until the transaction is committed, so they can be put back if the
+	// commit fails.
+	StdVector<VoxelStreamCache::Block> drained_blocks;
+
 	_cache.flush([p_connection,
+				  &drained_blocks,
 #ifdef VOXEL_ENABLE_INSTANCER
 				  &temp_data,
-#endif
 				  &temp_compressed_data,
+#endif
 				  coordinate_range,
 				  compression_mode,
 				  lod_count](VoxelStreamCache::Block &block) {
@@ -578,27 +582,39 @@ bool VoxelStreamSQLite::flush_cache_to_connection(sqlite::Connection *p_connecti
 		}
 
 		// Save instances
-		temp_compressed_data.clear();
 #ifdef VOXEL_ENABLE_INSTANCER
-		if (block.instances != nullptr) {
-			temp_data.clear();
+		// Only write the instance column if instance data was saved in this block. Otherwise the upsert would write
+		// NULL over instances saved previously, when only the voxels of the block were saved.
+		if (block.has_instances) {
+			temp_compressed_data.clear();
+			if (block.instances != nullptr) {
+				temp_data.clear();
 
-			ERR_FAIL_COND(!serialize_instance_block_data(*block.instances, temp_data));
+				ERR_FAIL_COND(!serialize_instance_block_data(*block.instances, temp_data));
 
-			ERR_FAIL_COND(!CompressedData::compress(
-					to_span_const(temp_data), temp_compressed_data, CompressedData::COMPRESSION_NONE
-			));
+				ERR_FAIL_COND(!CompressedData::compress(
+						to_span_const(temp_data), temp_compressed_data, CompressedData::COMPRESSION_NONE
+				));
+			}
+			p_connection->save_block(loc, to_span(temp_compressed_data), sqlite::Connection::INSTANCES);
 		}
 #endif
-		p_connection->save_block(loc, to_span(temp_compressed_data), sqlite::Connection::INSTANCES);
 
 		// TODO Optimization: add a version of the query that can update both at once
+
+		drained_blocks.push_back(std::move(block));
 	});
 
 	if (p_connection->end_transaction() == false) {
-		// The cache was already drained into this transaction, so these blocks are dropped without being saved.
-		// This is the lossy case, unlike a failed begin above.
-		ZN_PRINT_ERROR("VoxelStreamSQLite: failed to commit flush transaction, unsaved cached blocks were dropped");
+		// Put the blocks back into the cache so they are not lost, and a later flush can retry them.
+		for (VoxelStreamCache::Block &block : drained_blocks) {
+			_cache.restore_block(std::move(block));
+		}
+		ZN_PRINT_ERROR(
+				format("VoxelStreamSQLite: failed to commit flush transaction, {} blocks were kept in the cache to "
+					   "retry later",
+					   drained_blocks.size())
+		);
 		return false;
 	}
 
@@ -612,7 +628,7 @@ VoxelStreamSQLite::ConnectionResult VoxelStreamSQLite::get_connection() {
 		MutexLock mlock(_connection_mutex);
 
 		if (_globalized_connection_path.empty()) {
-			ZN_PRINT_WARNING_ONCE("The database path hasn't been set.")
+			ZN_PRINT_WARNING_ONCE("The database path hasn't been set.");
 			return { nullptr, ConnectionResult::NOT_CONFIGURED };
 		}
 		if (_connection_pool.size() != 0) {
@@ -626,7 +642,7 @@ VoxelStreamSQLite::ConnectionResult VoxelStreamSQLite::get_connection() {
 	}
 
 	if (fpath.empty()) {
-		ZN_PRINT_WARNING_ONCE("The database path hasn't been set.")
+		ZN_PRINT_WARNING_ONCE("The database path hasn't been set.");
 		return { nullptr, ConnectionResult::NOT_CONFIGURED };
 	}
 	sqlite::Connection *con = new sqlite::Connection();

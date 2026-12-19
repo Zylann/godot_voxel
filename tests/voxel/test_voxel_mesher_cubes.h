@@ -4,6 +4,7 @@
 namespace zylann::voxel::tests {
 
 void test_voxel_mesher_cubes();
+void test_voxel_mesher_cubes_palette_ignores_out_of_range_16bit_values();
 
 } // namespace zylann::voxel::tests
 

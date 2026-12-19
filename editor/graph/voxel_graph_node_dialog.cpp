@@ -5,7 +5,7 @@
 #include "../../util/godot/classes/button.h"
 #include "../../util/godot/classes/display_server.h"
 #include "../../util/godot/classes/editor_file_dialog.h"
-#include "../../util/godot/classes/editor_quick_open.h"
+#include "../../util/godot/classes/editor_interface.h"
 #include "../../util/godot/classes/font.h"
 #include "../../util/godot/classes/input_event_key.h"
 #include "../../util/godot/classes/label.h"
@@ -19,17 +19,17 @@
 #include "../../util/godot/core/array.h"
 #include "../../util/godot/core/keyboard.h"
 #include "../../util/godot/core/string.h"
+#include "../../util/godot/core/typed_array.h"
 #include "../../util/godot/editor_scale.h"
+#include "../../util/math/funcs.h"
 #include "graph_nodes_doc_data.h"
 
 #ifdef ZN_GODOT
-
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 4
-#include <editor/editor_node.h>
-#endif
-
 #include "../../util/godot/core/callable_mp.h"
-
+#include "../../util/godot/core/version.h"
+#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 8
+#include <core/string/fuzzy_search.h>
+#endif
 #endif
 
 namespace zylann::voxel {
@@ -177,15 +177,6 @@ VoxelGraphNodeDialog::VoxelGraphNodeDialog() {
 
 	// TODO Replace QuickOpen with listing of project functions directly in the dialog
 	// TODO GDX: EditorQuickOpen is not exposed to extensions
-#ifdef ZN_GODOT
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-	_function_quick_open_dialog = memnew(EditorQuickOpen);
-	_function_quick_open_dialog->connect(
-			"quick_open", callable_mp(this, &VoxelGraphNodeDialog::on_function_quick_open_dialog_quick_open)
-	);
-	add_child(_function_quick_open_dialog);
-#endif
-#endif
 
 	// In this editor, categories come from the documentation and may be unrelated to internal node categories.
 	// They serve different purposes.
@@ -224,8 +215,6 @@ VoxelGraphNodeDialog::VoxelGraphNodeDialog() {
 				item.id = ID_FUNCTION_BROWSE;
 				_items.push_back(item);
 			}
-			// TODO GDX: EditorQuickOpen is not exposed to extensions
-#ifdef ZN_GODOT
 			{
 				Item item;
 				item.name = ZN_TTR("Quick Open Custom Function...");
@@ -234,7 +223,6 @@ VoxelGraphNodeDialog::VoxelGraphNodeDialog() {
 				item.id = ID_FUNCTION_QUICK_OPEN;
 				_items.push_back(item);
 			}
-#endif
 			continue;
 		}
 
@@ -286,12 +274,38 @@ void VoxelGraphNodeDialog::update_tree(bool autoselect) {
 
 	StdVector<unsigned int> filtered_items;
 
+#if defined(ZN_GODOT) && GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 8
+	if (use_filter) {
+		// Approximate matching, best matches first, so typos still find nodes and autoselection picks the best one.
+		// The same algorithm is used by the editor's Quick Open dialog.
+		PackedStringArray names;
+		names.resize(_items.size());
+		for (unsigned int i = 0; i < _items.size(); ++i) {
+			names.set(i, _items[i].name);
+		}
+		Ref<FuzzySearch> fuzzy_search;
+		fuzzy_search.instantiate();
+		fuzzy_search->set_max_results(math::max(static_cast<int>(_items.size()), 1));
+		const Vector<Ref<FuzzySearchMatch>> matches = fuzzy_search->search_all(filter, names);
+		for (const Ref<FuzzySearchMatch> &match : matches) {
+			ZN_ASSERT_CONTINUE(match.is_valid());
+			const int i = match->get_original_index();
+			ZN_ASSERT_CONTINUE(i >= 0 && i < static_cast<int>(_items.size()));
+			filtered_items.push_back(i);
+		}
+	} else {
+		for (unsigned int i = 0; i < _items.size(); ++i) {
+			filtered_items.push_back(i);
+		}
+	}
+#else
 	for (unsigned int i = 0; i < _items.size(); ++i) {
 		const Item &item = _items[i];
 		if (!use_filter || item.name.findn(filter) != -1) {
 			filtered_items.push_back(i);
 		}
 	}
+#endif
 
 	// Populate tree
 
@@ -391,19 +405,11 @@ void VoxelGraphNodeDialog::on_tree_item_activated() {
 		zylann::godot::popup_file_dialog(*_function_file_dialog);
 
 	} else if (id == ID_FUNCTION_QUICK_OPEN) {
-#ifdef ZN_GODOT
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-		// Quick open function nodes
-		_function_quick_open_dialog->popup_dialog(pg::VoxelGraphFunction::get_class_static());
-#else
-		Vector<StringName> base_types;
+		TypedArray<StringName> base_types;
 		base_types.append(pg::VoxelGraphFunction::get_class_static());
-		EditorQuickOpenDialog *quick_open_dialog = EditorNode::get_singleton()->get_quick_open_dialog();
-		quick_open_dialog->popup_dialog(
-				base_types, callable_mp(this, &VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected)
+		EditorInterface::get_singleton()->popup_quick_open(
+				callable_mp(this, &VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected), base_types
 		);
-#endif
-#endif
 
 	} else {
 		WARN_PRINT(String("Unknown ID {} picked in {}").format(varray(id, get_class())));
@@ -450,24 +456,12 @@ void VoxelGraphNodeDialog::on_function_file_dialog_file_selected(String fpath) {
 	hide();
 }
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR <= 3
-void VoxelGraphNodeDialog::on_function_quick_open_dialog_quick_open() {
-#ifdef ZN_GODOT
-	String fpath = _function_quick_open_dialog->get_selected();
-	on_function_quick_open_dialog_item_selected(fpath);
-#endif
-}
-
-#endif
-
 void VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected(String fpath) {
-#ifdef ZN_GODOT
 	if (fpath.is_empty()) {
 		return;
 	}
 	emit_signal(SIGNAL_FILE_SELECTED, fpath);
 	hide();
-#endif
 }
 
 void VoxelGraphNodeDialog::on_description_label_meta_clicked(Variant meta) {

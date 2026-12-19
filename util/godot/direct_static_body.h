@@ -28,6 +28,8 @@ public:
 	void set_attached_object(const Object *obj);
 	void set_collision_layer(int layer);
 	void set_collision_mask(int mask);
+	uint32_t get_collision_layer() const;
+	uint32_t get_collision_mask() const;
 
 	void set_debug(bool enabled, World3D *world);
 

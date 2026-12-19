@@ -53,11 +53,23 @@ void AsyncDependencyTracker::set_count(int count) {
 
 void AsyncDependencyTracker::post_complete() {
 	_tasks_have_started = true;
-	// Note, this class only allows decrementing this counter down to zero
-	ZN_ASSERT_RETURN_MSG(_count > 0, "post_complete() called more times than expected");
 	ZN_ASSERT_RETURN_MSG(_aborted == false, "post_complete() called after abortion");
-	--_count;
-	if (_count == 0 && _next_tasks.size() > 0) {
+
+	// Note, this class only allows decrementing this counter down to zero.
+	// The decrement and the test for reaching zero must be a single atomic operation: tasks completing at the same
+	// time on different threads would otherwise both see 0, and schedule the next tasks twice.
+	int prev_count = _count.load();
+	do {
+		ZN_ASSERT_RETURN_MSG(prev_count > 0, "post_complete() called more times than expected");
+	} while (!_count.compare_exchange_weak(prev_count, prev_count - 1));
+
+	if (prev_count == 1 && _next_tasks.size() > 0) {
+		// Only the thread that brought the count to zero gets here.
+		if (_aborted) {
+			// Aborted between the check above and the last decrement. Don't schedule, the destructor will clean up
+			// the next tasks since we still own them.
+			return;
+		}
 		ZN_ASSERT_RETURN(_next_tasks_schedule_callback != nullptr);
 		_next_tasks_schedule_callback(to_span(_next_tasks));
 		// Clearing tasks because once they are scheduled we no longer have ownership on them.

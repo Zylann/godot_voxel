@@ -4,12 +4,10 @@
 #if defined(ZN_GODOT)
 #include "godot/core/version.h"
 
-#if GODOT_VERSION_MAJOR >= 4 && GODOT_VERSION_MINOR >= 6
 // Godot supports Tracy, but doesn't define global preprocessor symbols to let us detect it, instead it defines them in
 // generated headers. This is to avoid recompiling the whole engine, as not every file uses it. But then, we have to
 // include that header, regardless of profiling being enabled or not.
 #include "core/profiling/profiling.h"
-#endif
 
 #endif
 
@@ -33,6 +31,19 @@
 #define ZN_PROFILE_PLOT(name, number) TracyPlot(name, number)
 #define ZN_PROFILE_MESSAGE(message) TracyMessageL(message)
 #define ZN_PROFILE_MESSAGE_DYN(message, size) TracyMessage(message, size)
+
+#elif defined(ZN_GODOT) && (defined(GODOT_USE_PERFETTO) || defined(GODOT_USE_INSTRUMENTS))
+
+// The engine was built with another profiler Godot supports (`profiler=perfetto` or `profiler=instruments`).
+// Forward zones to it. Plots, messages and thread names have no equivalent there.
+// `__func__` is a static array, which Perfetto accepts as a static string.
+#define ZN_PROFILE_SCOPE() GodotProfileZone(__func__)
+#define ZN_PROFILE_SCOPE_NAMED(name) GodotProfileZone(name)
+#define ZN_PROFILE_MARK_FRAME()
+#define ZN_PROFILE_PLOT(name, number)
+#define ZN_PROFILE_MESSAGE(message)
+#define ZN_PROFILE_MESSAGE_DYN(message, size)
+#define ZN_PROFILE_SET_THREAD_NAME(name)
 
 #else
 

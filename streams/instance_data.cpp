@@ -141,6 +141,9 @@ bool deserialize_instance_block_data(InstanceBlockData &dst, Span<const uint8_t>
 		layer.id = r.get_16();
 
 		const uint16_t instance_count = r.get_16();
+		// Each instance takes 11 bytes. Check they are there before allocating.
+		ZN_ASSERT_RETURN_V(!r.has_error(), false);
+		ZN_ASSERT_RETURN_V(size_t(instance_count) * 11 <= r.get_remaining_size(), false);
 		layer.instances.resize(instance_count);
 
 		layer.scale_min = r.get_float();
@@ -171,6 +174,7 @@ bool deserialize_instance_block_data(InstanceBlockData &dst, Span<const uint8_t>
 	}
 
 	const uint32_t control_end = r.get_32();
+	ZN_ASSERT_RETURN_V_MSG(!r.has_error(), false, "Truncated instance block data");
 	ZN_ASSERT_RETURN_V_MSG(
 			control_end == TRAILING_MAGIC, false, format("Expected {}, found {}", TRAILING_MAGIC, control_end)
 	);

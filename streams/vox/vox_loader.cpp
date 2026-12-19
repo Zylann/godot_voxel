@@ -28,7 +28,8 @@ int /*Error*/ VoxelVoxLoader::load_from_file(
 	const zylann::voxel::magica::Model &model = data.get_model(0);
 
 	Span<const Color8> src_palette = to_span_const(data.get_palette());
-	const VoxelBuffer::Depth depth = voxels.get_channel_depth(VoxelBuffer::CHANNEL_COLOR);
+	// The depth must be the one of the channel we write to, otherwise we could write past the end of its buffer
+	const VoxelBuffer::Depth depth = voxels.get_channel_depth(VoxelBuffer::ChannelId(dst_channel));
 
 	Span<uint8_t> dst_raw;
 	voxels.create(model.size);

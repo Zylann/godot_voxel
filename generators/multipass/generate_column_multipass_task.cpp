@@ -86,7 +86,7 @@ void GenerateColumnMultipassTask::run(ThreadedTaskContext &ctx) {
 	const int final_subpass_index =
 			VoxelGeneratorMultipassCB::get_subpass_count_from_pass_count(_generator_internal->passes.size()) - 1;
 
-	if (_cancelled) {
+	if (_cancelled.load(std::memory_order_acquire)) {
 		// At least one subtask was cancelled, therefore we have to cleanup and return too.
 
 		// Unregister from the column if any
@@ -384,15 +384,18 @@ void GenerateColumnMultipassTask::schedule_final_block_tasks(Column &column, Buf
 void GenerateColumnMultipassTask::return_to_caller(bool success) {
 	ZN_ASSERT(_caller_task != nullptr);
 	ZN_ASSERT(_caller_task_dependency_counter != nullptr);
-	const int counter = --(*_caller_task_dependency_counter);
-	ZN_ASSERT(counter >= 0);
 	if (!success) {
+		// Must be set before decrementing the counter: once a sibling brings it to zero, the caller may run on
+		// another thread (or finish and be freed) at any time.
 		if (_caller_mp_task != nullptr) {
-			_caller_mp_task->_cancelled = true;
+			_caller_mp_task->_cancelled.store(true, std::memory_order_release);
 		}
 		// println(format("C {} {} {} {} {}", int(_subpass_index), _column_position.x, 0, _column_position.y,
 		// 		Time::get_singleton()->get_ticks_usec()));
 	}
+	// `_caller_mp_task` must not be accessed after this
+	const int counter = --(*_caller_task_dependency_counter);
+	ZN_ASSERT(counter >= 0);
 	if (counter == 0) {
 		VoxelEngine::get_singleton().push_async_task(_caller_task);
 	}

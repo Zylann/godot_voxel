@@ -54,6 +54,11 @@ float VoxelVoxMeshImporter::_zn_get_priority() const {
 	return 0.0;
 }
 
+int VoxelVoxMeshImporter::_zn_get_format_version() const {
+	// 1: output changed by the code audit fixes to .vox loading and the cubes mesher. Reimports older assets.
+	return 1;
+}
+
 void VoxelVoxMeshImporter::_zn_get_import_options(
 		StdVector<ImportOptionWrapper> &out_options,
 		const String &path,

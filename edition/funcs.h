@@ -14,6 +14,8 @@
 #include "../util/math/vector3.h"
 #include "../util/profiling.h"
 
+#include <cstring>
+
 ZN_GODOT_FORWARD_DECLARE(class Callable);
 ZN_GODOT_FORWARD_DECLARE(class RandomPCG);
 
@@ -259,15 +261,50 @@ namespace zylann::voxel::ops {
 
 // Operations
 
+// Applies an SDF operation to the raw values of an SDF channel. `VoxelBuffer::write_box` dispatches on the channel's
+// actual depth, so there is one overload per raw type, each decoding and encoding the same way as
+// `VoxelBuffer::raw_voxel_to_real` and `VoxelBuffer::real_to_raw_voxel`.
 template <typename Op, typename Shape>
-struct SdfOperation16bit {
+struct SdfOperation {
 	Op op;
 	Shape shape;
-	inline int16_t operator()(Vector3i pos, int16_t sdf) const {
-		return snorm_to_s16(
-				op(s16_to_snorm(sdf) * constants::QUANTIZED_SDF_16_BITS_SCALE_INV, shape(to_vec3f(pos))) *
-				constants::QUANTIZED_SDF_16_BITS_SCALE
-		);
+
+	inline float apply(Vector3i pos, float sd) const {
+		return op(sd, shape(to_vec3f(pos)));
+	}
+
+	// 8-bit: quantized snorm
+	inline uint8_t operator()(Vector3i pos, uint8_t raw) const {
+		const float sd = s8_to_snorm(static_cast<int8_t>(raw)) * constants::QUANTIZED_SDF_8_BITS_SCALE_INV;
+		return static_cast<uint8_t>(snorm_to_s8(apply(pos, sd) * constants::QUANTIZED_SDF_8_BITS_SCALE));
+	}
+
+	// 16-bit: quantized snorm
+	inline uint16_t operator()(Vector3i pos, uint16_t raw) const {
+		const float sd = s16_to_snorm(static_cast<int16_t>(raw)) * constants::QUANTIZED_SDF_16_BITS_SCALE_INV;
+		return static_cast<uint16_t>(snorm_to_s16(apply(pos, sd) * constants::QUANTIZED_SDF_16_BITS_SCALE));
+	}
+
+	// 32-bit: float bits
+	inline uint32_t operator()(Vector3i pos, uint32_t raw) const {
+		static_assert(sizeof(float) == sizeof(uint32_t));
+		float sd;
+		memcpy(&sd, &raw, sizeof(float));
+		sd = apply(pos, sd);
+		uint32_t out;
+		memcpy(&out, &sd, sizeof(float));
+		return out;
+	}
+
+	// 64-bit: double bits
+	inline uint64_t operator()(Vector3i pos, uint64_t raw) const {
+		static_assert(sizeof(double) == sizeof(uint64_t));
+		double sd;
+		memcpy(&sd, &raw, sizeof(double));
+		sd = apply(pos, static_cast<float>(sd));
+		uint64_t out;
+		memcpy(&out, &sd, sizeof(double));
+		return out;
 	}
 };
 
@@ -539,22 +576,21 @@ struct DoSphere {
 		if (channel == VoxelBuffer::CHANNEL_SDF) {
 			switch (mode) {
 				case MODE_ADD: {
-					// TODO Support other depths, format should be accessible from the volume
-					SdfOperation16bit<SdfUnion, SdfSphere> op;
+					SdfOperation<SdfUnion, SdfSphere> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					blocks.write_box(box, VoxelBuffer::CHANNEL_SDF, op);
 				} break;
 
 				case MODE_REMOVE: {
-					SdfOperation16bit<SdfSubtract, SdfSphere> op;
+					SdfOperation<SdfSubtract, SdfSphere> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					blocks.write_box(box, VoxelBuffer::CHANNEL_SDF, op);
 				} break;
 
 				case MODE_SET: {
-					SdfOperation16bit<SdfSet, SdfSphere> op;
+					SdfOperation<SdfSet, SdfSphere> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					blocks.write_box(box, VoxelBuffer::CHANNEL_SDF, op);
@@ -680,22 +716,21 @@ struct DoShapeChunked {
 		if (channel == VoxelBuffer::CHANNEL_SDF) {
 			switch (mode) {
 				case MODE_ADD: {
-					// TODO Support other depths, format should be accessible from the volume. Or separate encoding?
-					SdfOperation16bit<SdfUnion, TShape> op;
+					SdfOperation<SdfUnion, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					write_box_in_chunked_storage_1_channel(op, block_access, box, VoxelBuffer::CHANNEL_SDF);
 				} break;
 
 				case MODE_REMOVE: {
-					SdfOperation16bit<SdfSubtract, TShape> op;
+					SdfOperation<SdfSubtract, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					write_box_in_chunked_storage_1_channel(op, block_access, box, VoxelBuffer::CHANNEL_SDF);
 				} break;
 
 				case MODE_SET: {
-					SdfOperation16bit<SdfSet, TShape> op;
+					SdfOperation<SdfSet, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					write_box_in_chunked_storage_1_channel(op, block_access, box, VoxelBuffer::CHANNEL_SDF);
@@ -744,22 +779,21 @@ struct DoShapeSingleBuffer {
 		if (channel == VoxelBuffer::CHANNEL_SDF) {
 			switch (mode) {
 				case MODE_ADD: {
-					// TODO Support other depths, format should be accessible from the volume. Or separate encoding?
-					SdfOperation16bit<SdfUnion, TShape> op;
+					SdfOperation<SdfUnion, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					buffer->write_box(box, channel, op, Vector3i());
 				} break;
 
 				case MODE_REMOVE: {
-					SdfOperation16bit<SdfSubtract, TShape> op;
+					SdfOperation<SdfSubtract, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					buffer->write_box(box, channel, op, Vector3i());
 				} break;
 
 				case MODE_SET: {
-					SdfOperation16bit<SdfSet, TShape> op;
+					SdfOperation<SdfSet, TShape> op;
 					op.shape = shape;
 					op.op.strength = strength;
 					buffer->write_box(box, channel, op, Vector3i());

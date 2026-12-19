@@ -8,10 +8,16 @@
 #include "../../util/containers/std_map.h"
 #include "../../util/containers/std_unordered_map.h"
 #include "../../util/containers/std_vector.h"
+#include "../../util/errors.h"
+#include "../../util/math/funcs.h"
 #include "../../util/safe_ref_count.h"
 #include "../../util/tasks/cancellation_token.h"
 #include "../voxel_mesh_map.h"
 #include "lod_octree.h"
+#include "refinement_mask.h"
+
+#include <condition_variable>
+#include <mutex>
 
 #ifdef VOXEL_ENABLE_SMOOTH_MESHING
 #include "../../engine/detail_rendering/detail_rendering.h"
@@ -68,6 +74,12 @@ struct VoxelLodTerrainUpdateData {
 		float lod_distance = 0.f;
 		// Distance between the end of LOD0 and the end of LOD1, carried over to other LODs
 		float secondary_lod_distance = 0.f;
+		// When above 0, nodes of this LOD and finer only split where voxels were edited (octree streaming only).
+		// Unedited areas stop at this LOD, edited areas refine down to LOD 0.
+		uint8_t refinement_lod = 0;
+		// Split distance of nodes that split because of edits. Can be larger than `lod_distance`, because only
+		// edited areas pay for it.
+		float refinement_lod_distance = constants::DEFAULT_REFINEMENT_LOD_DISTANCE;
 		unsigned int view_distance_voxels = 512;
 		StreamingSystem streaming_system = STREAMING_SYSTEM_LEGACY_OCTREE;
 		// bool full_load_mode = false;
@@ -84,6 +96,15 @@ struct VoxelLodTerrainUpdateData {
 		DetailRenderingSettings detail_texture_settings;
 #endif
 		Ref<VoxelGenerator> detail_texture_generator_override;
+
+		inline bool is_refinement_enabled() const {
+			return refinement_lod > 0;
+		}
+
+		// Largest distance under which octree nodes may split. Blocks within it must stay loaded.
+		inline float get_octree_split_distance() const {
+			return is_refinement_enabled() ? math::max(lod_distance, refinement_lod_distance) : lod_distance;
+		}
 	};
 
 	enum MeshState {
@@ -258,6 +279,13 @@ struct VoxelLodTerrainUpdateData {
 		bool had_blocked_octree_nodes_previous_update = false;
 
 		bool force_update_octrees_next_update = false;
+
+		// Nodes allowed to split below `Settings::refinement_lod`, built from edited LOD 0 blocks.
+		RefinementMask refinement_mask;
+		// Set when edits or settings may have changed the mask.
+		bool refinement_mask_dirty = true;
+		// The full load of the stream adds edited blocks, so the mask is rebuilt when it completes.
+		bool refinement_mask_built_after_full_load = false;
 	};
 
 	// Paired viewers are VoxelViewers which intersect with the boundaries of the volume
@@ -341,10 +369,14 @@ struct VoxelLodTerrainUpdateData {
 		Stats stats;
 	};
 
-	// Set to true when the update task is finished
+	// Set to true when the update task is finished. Set to false by the main thread when it schedules a task.
+	// When the task finishes, set it with `notify_task_complete()` so waiters wake up.
 	std::atomic_bool task_is_complete = { true };
 	// Will be locked as long as the update task is running.
 	BinaryMutex completion_mutex;
+	// Used to wait for `task_is_complete`, which covers a task that is scheduled but not running yet
+	std::mutex completion_cv_mutex;
+	std::condition_variable completion_cv;
 
 	Settings settings;
 	State state;
@@ -356,9 +388,41 @@ struct VoxelLodTerrainUpdateData {
 	// However it can stall for longer, so prefer using it when doing structural changes, such as changing LOD count,
 	// LOD distances, or the way the update logic runs.
 	void wait_for_end_of_task() {
+		// Locking `completion_mutex` alone isn't enough: the task only takes it once it starts running, and it can
+		// stay queued in the thread pool for several frames.
+		{
+			std::unique_lock<std::mutex> lock(completion_cv_mutex);
+			completion_cv.wait(lock, [this]() { return task_is_complete.load(); });
+		}
 		MutexLock lock(completion_mutex);
 	}
+
+	// Called by the update task when it is done, or when it is destroyed without having run.
+	void notify_task_complete() {
+		{
+			std::lock_guard<std::mutex> lock(completion_cv_mutex);
+			task_is_complete = true;
+		}
+		completion_cv.notify_all();
+	}
 };
+
+// Inserts a default-constructed mesh block state at a position that must not be in the map yet.
+// Used by both octree and clipbox streaming.
+inline VoxelLodTerrainUpdateData::MeshBlockState &insert_new_mesh_block_state(
+		StdUnorderedMap<Vector3i, VoxelLodTerrainUpdateData::MeshBlockState> &mesh_map,
+		const Vector3i pos
+) {
+#ifdef DEBUG_ENABLED
+	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
+	static VoxelLodTerrainUpdateData::MeshBlockState s_default;
+	ZN_ASSERT_RETURN_V(mesh_map.find(pos) == mesh_map.end(), s_default);
+#endif
+	// The [] operator default-constructs the element when it is not present. `MeshBlockState` is not movable, so
+	// `emplace` can't be used.
+	// https://stackoverflow.com/questions/22229773/map-unordered-map-with-non-movable-default-constructible-value-type
+	return mesh_map[pos];
+}
 
 } // namespace voxel
 } // namespace zylann

@@ -34,6 +34,17 @@
 
 #define ZN_ASSERT(cond) ZN_ASSERT_MSG(cond, "")
 
+// Like `ZN_ASSERT`, but compiled out of release builds. Use it for internal invariants inside hot loops, where the
+// check costs time on every iteration and a failure would be a bug in the module itself, not bad input.
+// Keep `ZN_ASSERT` at API boundaries and for anything depending on user data.
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+#define ZN_DEV_ASSERT(cond) ZN_ASSERT(cond)
+#define ZN_DEV_ASSERT_MSG(cond, msg) ZN_ASSERT_MSG(cond, msg)
+#else
+#define ZN_DEV_ASSERT(cond) ((void)0)
+#define ZN_DEV_ASSERT_MSG(cond, msg) ((void)0)
+#endif
+
 // The following macros check a condition. If it fails, they print a message, then return or continue.
 
 #define ZN_INTERNAL_ASSERT_ACT(cond, act, msg)                                                                         \

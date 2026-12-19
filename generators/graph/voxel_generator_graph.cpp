@@ -119,6 +119,8 @@ bool VoxelGeneratorGraph::is_using_subdivision() const {
 }
 
 void VoxelGeneratorGraph::set_subdivision_size(int size) {
+	// 0 would divide by zero, and a negative size would make the section loop never end
+	ERR_FAIL_COND_MSG(size < 1, "Subdivision size must be at least 1");
 	_subdivision_size = size;
 }
 
@@ -708,11 +710,12 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 	const float clip_threshold = _sdf_clip_threshold * stride;
 
 	// Block size must be a multiple of section size, as all sections must have the same size
-	const bool can_use_subdivision =
-			(bs.x % _subdivision_size == 0) && (bs.y % _subdivision_size == 0) && (bs.z % _subdivision_size == 0);
+	// Read once, the property can be changed from the main thread while this runs on a worker
+	const int subdivision_size = _subdivision_size;
+	const bool can_use_subdivision = subdivision_size > 0 && (bs.x % subdivision_size == 0) &&
+			(bs.y % subdivision_size == 0) && (bs.z % subdivision_size == 0);
 
-	const Vector3i section_size =
-			_use_subdivision && can_use_subdivision ? Vector3iUtil::create(_subdivision_size) : bs;
+	const Vector3i section_size = _use_subdivision && can_use_subdivision ? Vector3iUtil::create(subdivision_size) : bs;
 	// ERR_FAIL_COND_V(bs.x % section_size != 0, result);
 	// ERR_FAIL_COND_V(bs.y % section_size != 0, result);
 	// ERR_FAIL_COND_V(bs.z % section_size != 0, result);
@@ -788,7 +791,8 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 
 				SmallVector<unsigned int, pg::Runtime::MAX_OUTPUTS> required_outputs;
 
-				bool sdf_is_air = true;
+				// Without an SDF output we can't tell the section is air, so texture outputs must still be computed
+				bool sdf_is_air = sdf_output_buffer_index != -1;
 				bool sdf_is_uniform = true;
 				if (sdf_output_buffer_index != -1) {
 					const math::Interval sdf_range = cache.state.get_range(sdf_output_buffer_index);
@@ -831,7 +835,10 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 					}
 				}
 
-				if (runtime_ptr->weight_outputs_count > 0 && !sdf_is_air) {
+				// Texture outputs are only gathered if they are part of the query. Otherwise the buffers hold results
+				// from an earlier section (when using the optimized execution map).
+				const bool weights_required = runtime_ptr->weight_outputs_count > 0 && !sdf_is_air;
+				if (weights_required) {
 					// We can skip this when SDF is air because there won't be any matter to give a texture to
 					// TODO Range analysis on that?
 					// Not easy to do that from here, they would have to ALL be locally constant in order to use a
@@ -845,18 +852,18 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 				// Because currently our logic seems redundant and more complicated, since we also have to not request
 				// those outputs later if any other output isn't uniform. Instead, the graph runtime can figure out
 				// that stuff is constant.
-				bool single_texture_is_uniform = false;
+				bool single_texture_required = false;
 				if (runtime_ptr->single_texture_output_index != -1 && !sdf_is_air) {
 					const math::Interval index_range =
 							cache.state.get_range(runtime_ptr->single_texture_output_buffer_index);
 
 					if (index_range.is_single_value()) {
-						single_texture_is_uniform = true;
 						fill_texturing_data_from_single_texture_index(
 								out_buffer, static_cast<int>(index_range.min), rmin, rmax, _texture_mode
 						);
 					} else {
 						required_outputs.push_back(runtime_ptr->single_texture_output_index);
+						single_texture_required = true;
 					}
 				}
 
@@ -936,7 +943,7 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 						);
 					}
 
-					if (runtime_ptr->single_texture_output_index != -1 && !single_texture_is_uniform) {
+					if (single_texture_required) {
 						gather_texturing_data_from_single_texture_output(
 								runtime_ptr->single_texture_output_buffer_index,
 								cache.state,
@@ -948,7 +955,7 @@ VoxelGenerator::Result VoxelGeneratorGraph::generate_block(VoxelGenerator::Voxel
 						);
 					}
 
-					if (runtime_ptr->weight_outputs_count > 0) {
+					if (weights_required) {
 						gather_texturing_data_from_weight_outputs(
 								to_span_const(runtime_ptr->weight_outputs, runtime_ptr->weight_outputs_count),
 								cache.state,
@@ -1335,18 +1342,27 @@ bool VoxelGeneratorGraph::is_good() const {
 void VoxelGeneratorGraph::generate_set(Span<const float> in_x, Span<const float> in_y, Span<const float> in_z) {
 	RWLockRead rlock(_runtime_lock);
 	ERR_FAIL_COND(_runtime == nullptr);
+	generate_set_with_runtime(*_runtime, in_x, in_y, in_z);
+}
+
+void VoxelGeneratorGraph::generate_set_with_runtime(
+		const Runtime &runtime_wrapper,
+		Span<const float> in_x,
+		Span<const float> in_y,
+		Span<const float> in_z
+) {
 	Cache &cache = get_tls_cache();
-	pg::Runtime &runtime = _runtime->runtime;
+	const pg::Runtime &runtime = runtime_wrapper.runtime;
 
 	Span<float> in_sdf;
-	if (_runtime->sdf_input_index != -1) {
+	if (runtime_wrapper.sdf_input_index != -1) {
 		// Support graphs having an SDF input, give it default values
 		cache.input_sdf_full_cache.resize(in_x.size());
 		in_sdf = to_span(cache.input_sdf_full_cache);
 		in_sdf.fill(0.f);
 	}
 
-	QueryInputs<Span<const float>> inputs(*_runtime, in_x, in_y, in_z, in_sdf);
+	QueryInputs<Span<const float>> inputs(runtime_wrapper, in_x, in_y, in_z, in_sdf);
 
 	runtime.prepare_state(cache.state, in_x.size(), false);
 	runtime.generate_set(cache.state, inputs.get(), false, nullptr);
@@ -1412,17 +1428,10 @@ void VoxelGeneratorGraph::generate_series(
 		return;
 	}
 
-	{
-		// The implementation cannot guarantee constness at compile time, but it should not modifiy the data either way
-		float *ptr_x = const_cast<float *>(positions_x.data());
-		float *ptr_y = const_cast<float *>(positions_y.data());
-		float *ptr_z = const_cast<float *>(positions_z.data());
-		generate_set(
-				Span<float>(ptr_x, positions_x.size()),
-				Span<float>(ptr_y, positions_y.size()),
-				Span<float>(ptr_z, positions_z.size())
-		);
-	}
+	// Evaluate with the same runtime `buffer_index` was taken from. Going through `generate_set` would use the current
+	// runtime, which may have been replaced by a recompilation in the meantime.
+	// TODO Optimization: `min_pos` and `max_pos` are not used for range analysis yet
+	generate_set_with_runtime(*runtime_ptr, positions_x, positions_y, positions_z);
 
 	const pg::Runtime::Buffer &buffer = get_tls_cache().state.get_buffer(buffer_index);
 	memcpy(out_values.data(), buffer.data, sizeof(float) * out_values.size());
@@ -2585,7 +2594,11 @@ void VoxelGeneratorGraph::_bind_methods() {
 			"is_using_optimized_execution_map"
 	);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_subdivision"), "set_use_subdivision", "is_using_subdivision");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "subdivision_size"), "set_subdivision_size", "get_subdivision_size");
+	ADD_PROPERTY(
+			PropertyInfo(Variant::INT, "subdivision_size", PROPERTY_HINT_RANGE, "1,64,1,or_greater"),
+			"set_subdivision_size",
+			"get_subdivision_size"
+	);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_xz_caching"), "set_use_xz_caching", "is_using_xz_caching");
 	ADD_PROPERTY(
 			PropertyInfo(Variant::BOOL, "debug_block_clipping"), "set_debug_clipped_blocks", "is_debug_clipped_blocks"

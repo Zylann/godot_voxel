@@ -28,6 +28,9 @@ public:
 
 		VoxelBuffer voxels;
 #ifdef VOXEL_ENABLE_INSTANCER
+		// Same as voxels: `instances` being null can mean "instances were deleted" only if `has_instances` is true.
+		// Otherwise no instance data was saved in this block since the last flush, and it must be left untouched.
+		bool has_instances = false;
 		UniquePtr<InstanceBlockData> instances;
 #endif
 
@@ -49,6 +52,11 @@ public:
 #endif
 
 	unsigned int get_indicative_block_count() const;
+
+	// Puts back a block that was taken out by `flush` but could not be saved, so a later flush can retry it.
+	// If the block was saved again since it was taken out, the newer data is kept, and only the parts the newer block
+	// does not have are restored.
+	void restore_block(Block &&block);
 
 	template <typename F>
 	void flush(F save_func) {

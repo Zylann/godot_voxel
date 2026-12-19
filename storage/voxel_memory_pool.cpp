@@ -75,7 +75,7 @@ void VoxelMemoryPool::debug_print_used_blocks(unsigned int max_count) {
 	}
 	L::debug_print_used_blocks(_debug_nonpooled_used_blocks, count, max_count, 0);
 	if (count > 0 && count > max_count) {
-		print_line(format("[...] and {} more allocs.", max_count - count));
+		print_line(format("[...] and {} more allocs.", count - max_count));
 	}
 }
 #endif
@@ -120,13 +120,14 @@ uint8_t *VoxelMemoryPool::allocate(size_t size) {
 	} else {
 		const unsigned int pot = get_pool_index_from_size(size);
 		Pool &pool = _pot_pools[pot];
-		pool.mutex.lock();
-		if (pool.blocks.size() > 0) {
-			block = pool.blocks.back();
-			pool.blocks.pop_back();
-			pool.mutex.unlock();
-		} else {
-			pool.mutex.unlock();
+		{
+			MutexLock lock(pool.mutex);
+			if (pool.blocks.size() > 0) {
+				block = pool.blocks.back();
+				pool.blocks.pop_back();
+			}
+		}
+		if (block == nullptr) {
 			ZN_PROFILE_SCOPE_NAMED("new alloc");
 			// All allocations done in this pool have the same size,
 			// which must be greater or equal to `size`
@@ -135,7 +136,10 @@ uint8_t *VoxelMemoryPool::allocate(size_t size) {
 			ZN_ASSERT(capacity >= size);
 #endif
 			block = (uint8_t *)ZN_ALLOC(capacity * sizeof(uint8_t));
-			_total_memory += size;
+			// Account the capacity actually allocated, since that is what `clear_unused_blocks` subtracts
+			if (block != nullptr) {
+				_total_memory += capacity;
+			}
 		}
 #ifdef DEBUG_ENABLED
 		if (block != nullptr) {

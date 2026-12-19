@@ -227,7 +227,7 @@ void test_voxel_buffer_metadata_gd() {
 		ZN_TEST_ASSERT(vb1->get_buffer().equals(vb2->get_buffer()));
 
 		vb2->set_voxel_metadata(Vector3i(1, 2, 3), 43);
-		ZN_TEST_ASSERT(vb1->get_buffer().equals(vb2->get_buffer()));
+		ZN_TEST_ASSERT(vb1->get_buffer().equals(vb2->get_buffer()) == false);
 	}
 	// Serialization (Godot)
 	{
@@ -727,6 +727,107 @@ void test_voxel_buffer_get_channel_bytes() {
 		const uint64_t expected_len = Vector3iUtil::get_volume_u64(res) * sizeof(uint16_t);
 		ZN_TEST_ASSERT(static_cast<uint64_t>(pba.size()) == expected_len);
 	}
+}
+
+void test_voxel_buffer_set_voxel_64bit() {
+	// Values above 32 bits must survive the `Vector3i` overload of `set_voxel`, and LOD downscaling
+	const uint64_t big_value = 0x123456789abcdef0ull;
+	const unsigned int channel = VoxelBuffer::CHANNEL_DATA5;
+
+	VoxelBuffer src(VoxelBuffer::ALLOCATOR_DEFAULT);
+	src.create(Vector3i(8, 8, 8));
+	src.set_channel_depth(channel, VoxelBuffer::DEPTH_64_BIT);
+	src.set_voxel(big_value, Vector3i(2, 4, 6), channel);
+	ZN_TEST_ASSERT(src.get_voxel(Vector3i(2, 4, 6), channel) == big_value);
+
+	VoxelBuffer dst(VoxelBuffer::ALLOCATOR_DEFAULT);
+	dst.create(Vector3i(4, 4, 4));
+	dst.set_channel_depth(channel, VoxelBuffer::DEPTH_64_BIT);
+	src.downscale_to(dst, Vector3i(), src.get_size(), Vector3i());
+	ZN_TEST_ASSERT(dst.get_voxel(Vector3i(1, 2, 3), channel) == big_value);
+	ZN_TEST_ASSERT(dst.get_voxel(Vector3i(0, 0, 0), channel) == 0);
+}
+
+void test_voxel_buffer_downscale() {
+	// Checks the typed downscaling against a per-voxel reference, for every depth, with uniform and
+	// non-uniform channels on both sides.
+	const Vector3i src_size(10, 12, 14);
+	const Vector3i dst_size(7, 8, 9);
+	const Vector3i src_min(2, 0, 4);
+	const Vector3i src_max(10, 12, 12);
+	const Vector3i dst_min(1, 2, 0);
+
+	const VoxelBuffer::Depth depths[] = {
+		VoxelBuffer::DEPTH_8_BIT, VoxelBuffer::DEPTH_16_BIT, VoxelBuffer::DEPTH_32_BIT, VoxelBuffer::DEPTH_64_BIT
+	};
+
+	for (const VoxelBuffer::Depth depth : depths) {
+		const unsigned int channel = VoxelBuffer::CHANNEL_DATA5;
+		const uint64_t mask = depth == VoxelBuffer::DEPTH_64_BIT
+				? ~uint64_t(0)
+				: ((uint64_t(1) << VoxelBuffer::get_depth_bit_count(depth)) - 1);
+
+		for (int src_uniform = 0; src_uniform < 2; ++src_uniform) {
+			for (int dst_uniform = 0; dst_uniform < 2; ++dst_uniform) {
+				VoxelBuffer src(VoxelBuffer::ALLOCATOR_DEFAULT);
+				src.create(src_size);
+				src.set_channel_depth(channel, depth);
+				if (src_uniform) {
+					src.fill(7, channel);
+				} else {
+					Vector3i pos;
+					for (pos.z = 0; pos.z < src_size.z; ++pos.z) {
+						for (pos.x = 0; pos.x < src_size.x; ++pos.x) {
+							for (pos.y = 0; pos.y < src_size.y; ++pos.y) {
+								const uint64_t v = (pos.x * 31 + pos.y * 17 + pos.z * 7 + 1) * 0x0101010101010101ull;
+								src.set_voxel(v & mask, pos, channel);
+							}
+						}
+					}
+				}
+
+				VoxelBuffer dst(VoxelBuffer::ALLOCATOR_DEFAULT);
+				dst.create(dst_size);
+				dst.set_channel_depth(channel, depth);
+				dst.fill(3, channel);
+				if (!dst_uniform) {
+					dst.decompress_channel(channel);
+				}
+
+				VoxelBuffer expected(VoxelBuffer::ALLOCATOR_DEFAULT);
+				expected.create(dst_size);
+				expected.set_channel_depth(channel, depth);
+				expected.fill(3, channel);
+
+				const Vector3i dst_max = dst_min + ((src_max - src_min) >> 1);
+				Vector3i pos;
+				for (pos.z = dst_min.z; pos.z < dst_max.z; ++pos.z) {
+					for (pos.x = dst_min.x; pos.x < dst_max.x; ++pos.x) {
+						for (pos.y = dst_min.y; pos.y < dst_max.y; ++pos.y) {
+							const Vector3i src_pos = src_min + ((pos - dst_min) << 1);
+							expected.set_voxel(src.get_voxel(src_pos, channel), pos, channel);
+						}
+					}
+				}
+
+				src.downscale_to(dst, src_min, src_max, dst_min);
+
+				for (pos.z = 0; pos.z < dst_size.z; ++pos.z) {
+					for (pos.x = 0; pos.x < dst_size.x; ++pos.x) {
+						for (pos.y = 0; pos.y < dst_size.y; ++pos.y) {
+							ZN_TEST_ASSERT(dst.get_voxel(pos, channel) == expected.get_voxel(pos, channel));
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+void test_voxel_buffer_size_in_bytes_for_large_volume() {
+	// 2048^3 voxels does not fit in a 32-bit int
+	const size_t size = VoxelBuffer::get_size_in_bytes_for_volume(Vector3i(2048, 2048, 2048), VoxelBuffer::DEPTH_8_BIT);
+	ZN_TEST_ASSERT(size == size_t(2048) * 2048 * 2048);
 }
 
 } // namespace zylann::voxel::tests

@@ -475,6 +475,25 @@ void VoxelMeshSDF::_b_set_data(Dictionary d) {
 	Vector3i res;
 	ERR_FAIL_COND(!zylann::godot::try_get(d, "res", res));
 	ERR_FAIL_COND(Vector3iUtil::is_empty_size(res));
+	ERR_FAIL_COND(res.x < 0 || res.y < 0 || res.z < 0);
+	ERR_FAIL_COND(
+			res.x > int(VoxelBuffer::MAX_SIZE) || res.y > int(VoxelBuffer::MAX_SIZE) ||
+			res.z > int(VoxelBuffer::MAX_SIZE)
+	);
+
+	PackedFloat32Array sdf_f32;
+	ERR_FAIL_COND(!zylann::godot::try_get(d, "sdf_f32", sdf_f32));
+	// Validate the data size before allocating, so a truncated or hand-edited resource can't make us read past the
+	// end of the array.
+	ERR_FAIL_COND_MSG(
+			static_cast<uint64_t>(sdf_f32.size()) != Vector3iUtil::get_volume_u64(res),
+			"SDF data size doesn't match the resolution"
+	);
+
+	Vector3 min_pos;
+	Vector3 max_pos;
+	ERR_FAIL_COND(!zylann::godot::try_get(d, "min_pos", min_pos));
+	ERR_FAIL_COND(!zylann::godot::try_get(d, "max_pos", max_pos));
 
 	_voxel_buffer.instantiate();
 	VoxelBuffer &vb = _voxel_buffer->get_buffer();
@@ -484,12 +503,11 @@ void VoxelMeshSDF::_b_set_data(Dictionary d) {
 	Span<float> channel;
 	ERR_FAIL_COND(!vb.get_channel_data(VoxelBuffer::CHANNEL_SDF, channel));
 
-	PackedFloat32Array sdf_f32;
-	ERR_FAIL_COND(!zylann::godot::try_get(d, "sdf_f32", sdf_f32));
+	ERR_FAIL_COND(static_cast<int64_t>(channel.size()) != sdf_f32.size());
 	memcpy(channel.data(), sdf_f32.ptr(), channel.size() * sizeof(float));
 
-	_min_pos = to_vec3f(Vector3(d["min_pos"]));
-	_max_pos = to_vec3f(Vector3(d["max_pos"]));
+	_min_pos = to_vec3f(min_pos);
+	_max_pos = to_vec3f(max_pos);
 }
 
 void VoxelMeshSDF::_bind_methods() {

@@ -39,26 +39,6 @@ inline void free_channel_data(uint8_t *data, uint32_t size, VoxelBuffer::Allocat
 	}
 }
 
-// uint64_t g_depth_max_values[] = {
-// 	0xff, // 8
-// 	0xffff, // 16
-// 	0xffffffff, // 32
-// 	0xffffffffffffffff // 64
-// };
-
-// inline uint64_t get_max_value_for_depth(VoxelBuffer::Depth d) {
-// 	CRASH_COND(d < 0 || d >= VoxelBuffer::DEPTH_COUNT);
-// 	return g_depth_max_values[d];
-// }
-
-// inline uint64_t clamp_value_for_depth(uint64_t value, VoxelBuffer::Depth d) {
-// 	const uint64_t max_val = get_max_value_for_depth(d);
-// 	if (value >= max_val) {
-// 		return max_val;
-// 	}
-// 	return value;
-// }
-
 const char *VoxelBuffer::get_channel_name(const ChannelId id) {
 	switch (id) {
 		case CHANNEL_TYPE:
@@ -133,10 +113,6 @@ uint64_t VoxelBuffer::get_default_indices_raw_value(const Depth depth) {
 			return 0;
 	}
 }
-
-// VoxelBuffer::VoxelBuffer() {
-// 	init_channel_defaults();
-// }
 
 VoxelBuffer::VoxelBuffer(Allocator allocator) {
 	init_channel_defaults();
@@ -775,7 +751,7 @@ bool VoxelBuffer::create_channel(int i, uint64_t defval) {
 
 size_t VoxelBuffer::get_size_in_bytes_for_volume(Vector3i size, Depth depth) {
 	// Calculate appropriate size based on bit depth
-	const size_t volume = size.x * size.y * size.z;
+	const size_t volume = Vector3iUtil::get_volume_u64(size);
 	const size_t bits = volume * get_depth_bit_count(depth);
 	const size_t size_in_bytes = (bits >> 3);
 	return size_in_bytes;
@@ -809,6 +785,64 @@ void VoxelBuffer::delete_channel(Channel &channel, Allocator allocator) {
 	channel.size_in_bytes = 0;
 }
 
+namespace {
+
+// Nearest-neighbor downscaling of one channel, with the depth dispatched once instead of per voxel.
+// `src_data` is null when the source channel is uniform, in which case `src_defval` is used.
+// The destination is only decompressed once a value differing from its uniform value has to be written.
+template <typename T>
+void downscale_channel_typed(
+		const T *src_data,
+		const T src_defval,
+		const Vector3i src_size,
+		const Vector3i src_min,
+		VoxelBuffer &dst,
+		const unsigned int channel_index,
+		const Vector3i dst_min,
+		const Vector3i dst_max
+) {
+	const Vector3i dst_size = dst.get_size();
+	T *dst_data = nullptr;
+
+	if (dst.get_channel_compression(channel_index) != VoxelBuffer::COMPRESSION_UNIFORM) {
+		Span<uint8_t> dst_bytes;
+		ZN_ASSERT_RETURN(dst.get_channel_as_bytes(channel_index, dst_bytes));
+		dst_data = reinterpret_cast<T *>(dst_bytes.data());
+	}
+	const T dst_defval = static_cast<T>(dst.get_voxel(dst_min, channel_index));
+
+	Vector3i pos;
+	for (pos.z = dst_min.z; pos.z < dst_max.z; ++pos.z) {
+		for (pos.x = dst_min.x; pos.x < dst_max.x; ++pos.x) {
+			const Vector3i src_pos0 = src_min + ((Vector3i(pos.x, dst_min.y, pos.z) - dst_min) << 1);
+			size_t src_i = Vector3iUtil::get_zxy_index(src_pos0, src_size);
+			size_t dst_i = Vector3iUtil::get_zxy_index(Vector3i(pos.x, dst_min.y, pos.z), dst_size);
+
+			for (pos.y = dst_min.y; pos.y < dst_max.y; ++pos.y) {
+				const T v = src_data != nullptr ? src_data[src_i] : src_defval;
+
+				if (dst_data == nullptr) {
+					if (v != dst_defval) {
+						dst.decompress_channel(channel_index);
+						Span<uint8_t> dst_bytes;
+						ZN_ASSERT_RETURN(dst.get_channel_as_bytes(channel_index, dst_bytes));
+						dst_data = reinterpret_cast<T *>(dst_bytes.data());
+						dst_data[dst_i] = v;
+					}
+				} else {
+					dst_data[dst_i] = v;
+				}
+
+				// Y is the fastest-varying axis in ZXY order. Source steps by 2.
+				src_i += 2;
+				++dst_i;
+			}
+		}
+	}
+}
+
+} // namespace
+
 void VoxelBuffer::downscale_to(VoxelBuffer &dst, Vector3i src_min, Vector3i src_max, Vector3i dst_min) const {
 	// TODO Align input to multiple of two
 
@@ -821,6 +855,17 @@ void VoxelBuffer::downscale_to(VoxelBuffer &dst, Vector3i src_min, Vector3i src_
 	dst_min = dst_min.clamp(Vector3i(), dst._size - Vector3i(1, 1, 1));
 	dst_max = dst_max.clamp(Vector3i(), dst._size);
 
+	if (dst_max.x <= dst_min.x || dst_max.y <= dst_min.y || dst_max.z <= dst_min.z) {
+		return;
+	}
+
+	// Every source position read below is `src_min + 2 * (pos - dst_min)`. Check the farthest one once,
+	// instead of checking each voxel.
+	{
+		const Vector3i last_src_pos = src_min + ((dst_max - Vector3i(1, 1, 1) - dst_min) << 1);
+		ZN_ASSERT_RETURN(is_position_valid(last_src_pos.x, last_src_pos.y, last_src_pos.z));
+	}
+
 	for (int channel_index = 0; channel_index < MAX_CHANNELS; ++channel_index) {
 		const Channel &src_channel = _channels[channel_index];
 		const Channel &dst_channel = dst._channels[channel_index];
@@ -831,26 +876,75 @@ void VoxelBuffer::downscale_to(VoxelBuffer &dst, Vector3i src_min, Vector3i src_
 			continue;
 		}
 
-		// Nearest-neighbor downscaling
+		if (src_channel.depth == dst_channel.depth) {
+			const bool src_uniform = src_channel.compression == COMPRESSION_UNIFORM;
 
+			switch (src_channel.depth) {
+				case DEPTH_8_BIT:
+					downscale_channel_typed<uint8_t>(
+							src_uniform ? nullptr : src_channel.data,
+							src_channel.defval,
+							_size,
+							src_min,
+							dst,
+							channel_index,
+							dst_min,
+							dst_max
+					);
+					break;
+				case DEPTH_16_BIT:
+					downscale_channel_typed<uint16_t>(
+							src_uniform ? nullptr : reinterpret_cast<const uint16_t *>(src_channel.data),
+							src_channel.defval,
+							_size,
+							src_min,
+							dst,
+							channel_index,
+							dst_min,
+							dst_max
+					);
+					break;
+				case DEPTH_32_BIT:
+					downscale_channel_typed<uint32_t>(
+							src_uniform ? nullptr : reinterpret_cast<const uint32_t *>(src_channel.data),
+							src_channel.defval,
+							_size,
+							src_min,
+							dst,
+							channel_index,
+							dst_min,
+							dst_max
+					);
+					break;
+				case DEPTH_64_BIT:
+					downscale_channel_typed<uint64_t>(
+							src_uniform ? nullptr : reinterpret_cast<const uint64_t *>(src_channel.data),
+							src_channel.defval,
+							_size,
+							src_min,
+							dst,
+							channel_index,
+							dst_min,
+							dst_max
+					);
+					break;
+				default:
+					ZN_PRINT_ERROR("Unhandled depth");
+					break;
+			}
+			continue;
+		}
+
+		// Different depths: generic per-voxel path. Values are truncated to the destination depth, as `set_voxel`
+		// does.
 		Vector3i pos;
 		for (pos.z = dst_min.z; pos.z < dst_max.z; ++pos.z) {
 			for (pos.x = dst_min.x; pos.x < dst_max.x; ++pos.x) {
 				for (pos.y = dst_min.y; pos.y < dst_max.y; ++pos.y) {
 					const Vector3i src_pos = src_min + ((pos - dst_min) << 1);
-
-					// TODO Remove check once it works
-					ZN_ASSERT(is_position_valid(src_pos.x, src_pos.y, src_pos.z));
-
-					uint64_t v;
-					if (src_channel.compression != COMPRESSION_UNIFORM) {
-						// TODO Optimized version?
-						v = get_voxel(src_pos, channel_index);
-					} else {
-						v = src_channel.defval;
-					}
-
-					// TODO Could be optimized?
+					const uint64_t v = src_channel.compression != COMPRESSION_UNIFORM
+							? get_voxel(src_pos, channel_index)
+							: src_channel.defval;
 					dst.set_voxel(v, pos, channel_index);
 				}
 			}
@@ -887,10 +981,8 @@ bool VoxelBuffer::equals(const VoxelBuffer &p_other) const {
 			ZN_ASSERT(channel.data != nullptr);
 			ZN_ASSERT(other_channel.data != nullptr);
 #endif
-			for (size_t i = 0; i < channel.size_in_bytes; ++i) {
-				if (channel.data[i] != other_channel.data[i]) {
-					return false;
-				}
+			if (memcmp(channel.data, other_channel.data, channel.size_in_bytes) != 0) {
+				return false;
 			}
 		}
 	}
@@ -908,7 +1000,7 @@ bool VoxelBuffer::equals(const VoxelBuffer &p_other) const {
 		}
 
 		const VoxelMetadata &meta = _voxel_metadata.get_value_at_index(i);
-		const VoxelMetadata &other_meta = _voxel_metadata.get_value_at_index(i);
+		const VoxelMetadata &other_meta = p_other._voxel_metadata.get_value_at_index(i);
 
 		if (!meta.equals(other_meta)) {
 			return false;
@@ -952,6 +1044,7 @@ float VoxelBuffer::get_sdf_quantization_scale(Depth d) {
 }
 
 void VoxelBuffer::get_range_f(float &out_min, float &out_max, ChannelId channel_index) const {
+	ZN_ASSERT_RETURN(channel_index < MAX_CHANNELS);
 	const Channel &channel = _channels[channel_index];
 	float min_value = get_voxel_f(0, 0, 0, channel_index);
 	float max_value = min_value;

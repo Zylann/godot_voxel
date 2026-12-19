@@ -34,9 +34,7 @@ enum AutoTranslateMode {
 	AUTO_TRANSLATE_MODE_DISABLED,
 };
 
-#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 3
 Node::AutoTranslateMode to_godot_auto_translate_mode(const AutoTranslateMode zn_mode);
-#endif
 
 void set_node_auto_translate_mode(Node &node, const AutoTranslateMode mode);
 

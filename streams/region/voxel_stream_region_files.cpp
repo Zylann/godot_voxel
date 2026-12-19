@@ -687,6 +687,10 @@ void VoxelStreamRegionFiles::_convert_files(Meta new_meta) {
 		}
 	}
 
+	// Conversion doesn't change channel depths. They must be copied, otherwise uninitialized values would be saved,
+	// and every converted block would then fail the format check when saved.
+	new_meta.channel_depths = old_meta.channel_depths;
+
 	_meta = new_meta;
 	ERR_FAIL_COND(save_meta() != FILE_OK);
 
@@ -718,6 +722,10 @@ void VoxelStreamRegionFiles::_convert_files(Meta new_meta) {
 
 			VoxelBuffer new_block(VoxelBuffer::ALLOCATOR_POOL);
 			new_block.create(new_block_size.x, new_block_size.y, new_block_size.z);
+			// Copying channels requires matching depths
+			for (unsigned int channel_index = 0; channel_index < VoxelBuffer::MAX_CHANNELS; ++channel_index) {
+				new_block.set_channel_depth(channel_index, _meta.channel_depths[channel_index]);
+			}
 
 			// Load block from old stream
 			Vector3i block_rpos = old_region->region.get_block_position_from_index(j);
@@ -729,6 +737,15 @@ void VoxelStreamRegionFiles::_convert_files(Meta new_meta) {
 				RESULT_ERROR //
 			};
 			old_stream->load_voxel_block(old_block_load_query);
+			if (old_block_load_query.result != RESULT_BLOCK_FOUND) {
+				// Don't convert a failed read as a block of default voxels
+				ZN_PRINT_ERROR(format(
+						"Failed to load block {} lod{} during conversion, skipping it",
+						block_pos,
+						int(region_info.lod_index)
+				));
+				continue;
+			}
 
 			// Save it in the new one
 			if (old_block_size == new_block_size) {
@@ -746,7 +763,8 @@ void VoxelStreamRegionFiles::_convert_files(Meta new_meta) {
 				// TODO Support any size? Assuming cubic blocks here
 				if (old_block_size.x < new_block_size.x) {
 					Vector3i ratio = new_block_size / old_block_size;
-					Vector3i rel = block_pos % ratio;
+					// `%` truncates towards zero, which is wrong for negative block positions
+					Vector3i rel = math::wrap(block_pos, ratio);
 
 					// Copy to a sub-area of one block
 					VoxelStream::VoxelQueryData new_block_load_query{
@@ -770,7 +788,8 @@ void VoxelStreamRegionFiles::_convert_files(Meta new_meta) {
 
 				} else {
 					// Copy to multiple blocks
-					Vector3i area = new_block_size / old_block_size;
+					// Old blocks are larger here, so each one splits into `old / new` new blocks per axis
+					Vector3i area = old_block_size / new_block_size;
 					Vector3i rpos;
 
 					for (rpos.z = 0; rpos.z < area.z; ++rpos.z) {
@@ -897,7 +916,8 @@ void VoxelStreamRegionFiles::convert_files(Dictionary d) {
 
 		if (!_meta_loaded) {
 			if (load_meta() != zylann::godot::FILE_OK) {
-				// New stream, nothing to convert
+				// New stream, nothing to convert. Keep current channel depths, `meta` doesn't specify them.
+				meta.channel_depths = _meta.channel_depths;
 				_meta = meta;
 
 			} else {

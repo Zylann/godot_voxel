@@ -333,6 +333,22 @@ void VoxelEngine::push_gpu_task(IGPUTask *task) {
 uint32_t VoxelEngine::get_pending_gpu_tasks_count() const {
 	return _gpu_task_runner.get_pending_task_count();
 }
+
+bool VoxelEngine::has_gpu_device() const {
+	return _gpu_task_runner.has_device();
+}
+
+bool VoxelEngine::has_gpu_device_or_warn() const {
+	if (_gpu_task_runner.has_device()) {
+		return true;
+	}
+	static std::atomic_bool s_warned{ false };
+	if (!s_warned.exchange(true)) {
+		ZN_PRINT_WARNING("GPU voxel features were requested, but no RenderingDevice is available (for example with the "
+						 "Compatibility renderer, or in headless mode). The CPU will be used instead.");
+	}
+	return false;
+}
 #endif
 
 void VoxelEngine::process() {

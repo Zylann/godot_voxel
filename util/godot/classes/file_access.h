@@ -12,6 +12,7 @@ using namespace godot;
 #endif
 
 #include "../../containers/span.h"
+#include "../../math/funcs.h"
 
 namespace zylann::godot {
 
@@ -41,9 +42,11 @@ inline uint64_t get_buffer(FileAccess &f, Span<uint8_t> dst) {
 #if defined(ZN_GODOT)
 	return f.get_buffer(dst.data(), dst.size());
 #elif defined(ZN_GODOT_EXTENSION)
-	PackedByteArray bytes = f.get_buffer(dst.size());
-	copy_to(dst, bytes);
-	return bytes.size();
+	// Fewer bytes come back on a short read. Copy what was read and report it, like the core API does.
+	const PackedByteArray bytes = f.get_buffer(dst.size());
+	const uint64_t read_size = math::min(static_cast<uint64_t>(bytes.size()), static_cast<uint64_t>(dst.size()));
+	copy_to(dst.sub(0, read_size), bytes.slice(0, read_size));
+	return read_size;
 #endif
 }
 

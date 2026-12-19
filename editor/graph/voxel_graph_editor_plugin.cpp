@@ -21,6 +21,7 @@
 
 #ifdef ZN_GODOT
 #include "../../util/godot/core/callable_mp.h"
+#include <editor/docks/editor_dock.h>
 #endif
 
 namespace zylann::voxel {
@@ -56,8 +57,7 @@ void VoxelGraphEditorPlugin::init() {
 			VoxelGraphEditor::SIGNAL_POPOUT_REQUESTED,
 			callable_mp(this, &VoxelGraphEditorPlugin::_on_graph_editor_popout_requested)
 	);
-	_bottom_panel_button = add_control_to_bottom_panel(_graph_editor, ZN_TTR("Voxel Graph"));
-	_bottom_panel_button->hide();
+	bottom_panel_add();
 
 	// TODO Move this to `_enter_tree` and remove it on `_exit_tree`?
 	Ref<VoxelGraphEditorInspectorPlugin> vge_inspector_plugin;
@@ -180,8 +180,7 @@ void VoxelGraphEditorPlugin::_zn_make_visible(bool visible) {
 	}
 
 	if (visible) {
-		_bottom_panel_button->show();
-		make_bottom_panel_item_visible(_graph_editor);
+		bottom_panel_show();
 
 	} else {
 		_voxel_node.set(nullptr);
@@ -189,7 +188,7 @@ void VoxelGraphEditorPlugin::_zn_make_visible(bool visible) {
 
 		const bool pinned = _graph_editor_window != nullptr || _graph_editor->is_pinned_hint();
 		if (!pinned) {
-			_bottom_panel_button->hide();
+			bottom_panel_hide();
 
 			// TODO Awful hack to handle the nonsense happening in `_on_graph_editor_node_selected`
 			if (!_deferred_visibility_scheduled) {
@@ -202,7 +201,7 @@ void VoxelGraphEditorPlugin::_zn_make_visible(bool visible) {
 
 void VoxelGraphEditorPlugin::_hide_deferred() {
 	_deferred_visibility_scheduled = false;
-	if (_bottom_panel_button->is_visible()) {
+	if (bottom_panel_is_shown()) {
 		// Still visible actually? Don't hide then
 		return;
 	}
@@ -210,9 +209,7 @@ void VoxelGraphEditorPlugin::_hide_deferred() {
 	// it should cleanup its UI to not waste RAM (as it references stuff).
 	_zn_edit(nullptr);
 
-	if (_graph_editor->is_visible_in_tree()) {
-		hide_bottom_panel();
-	}
+	bottom_panel_collapse();
 }
 
 void VoxelGraphEditorPlugin::_on_graph_editor_node_selected(uint32_t node_id) {
@@ -354,8 +351,7 @@ void VoxelGraphEditorPlugin::undock_graph_editor() {
 	ERR_FAIL_COND(_graph_editor_window != nullptr);
 	ZN_PRINT_VERBOSE("Undock voxel graph editor");
 
-	remove_control_from_bottom_panel(_graph_editor);
-	_bottom_panel_button = nullptr;
+	bottom_panel_remove();
 
 	_graph_editor->set_popout_button_enabled(false);
 	_graph_editor->set_anchors_preset(Control::PRESET_FULL_RECT);
@@ -385,11 +381,90 @@ void VoxelGraphEditorPlugin::dock_graph_editor() {
 
 	_graph_editor->set_popout_button_enabled(true);
 
-	_bottom_panel_button = add_control_to_bottom_panel(_graph_editor, ZN_TTR("Voxel Graph"));
+	bottom_panel_add();
+	bottom_panel_show();
+}
 
+#ifdef ZN_GODOT
+
+void VoxelGraphEditorPlugin::bottom_panel_add() {
+	if (_dock == nullptr) {
+		_dock = memnew(EditorDock);
+		_dock->set_title(ZN_TTR("Voxel Graph"));
+		_dock->set_layout_key("VoxelGraph");
+		_dock->set_default_slot(EditorDock::DOCK_SLOT_BOTTOM);
+		// The graph editor has its own pop-out window.
+		_dock->set_available_layouts(EditorDock::DOCK_LAYOUT_HORIZONTAL);
+		// Only shown while a graph is being edited.
+		_dock->set_global(false);
+		_dock->set_transient(true);
+		add_dock(_dock);
+		_dock->close();
+	}
+	_dock->add_child(_graph_editor);
+	_dock_shown = false;
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_remove() {
+	ERR_FAIL_COND(_dock == nullptr);
+	_dock->close();
+	_dock->remove_child(_graph_editor);
+	_dock_shown = false;
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_show() {
+	ERR_FAIL_COND(_dock == nullptr);
+	_dock_shown = true;
+	_dock->make_visible();
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_hide() {
+	// Closing is deferred to `bottom_panel_collapse`, because the editor often hides then re-shows the plugin
+	// immediately.
+	_dock_shown = false;
+}
+
+bool VoxelGraphEditorPlugin::bottom_panel_is_shown() const {
+	return _dock_shown;
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_collapse() {
+	ERR_FAIL_COND(_dock == nullptr);
+	_dock->close();
+}
+
+#else
+
+void VoxelGraphEditorPlugin::bottom_panel_add() {
+	_bottom_panel_button = add_control_to_bottom_panel(_graph_editor, ZN_TTR("Voxel Graph"));
+	_bottom_panel_button->hide();
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_remove() {
+	remove_control_from_bottom_panel(_graph_editor);
+	_bottom_panel_button = nullptr;
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_show() {
 	_bottom_panel_button->show();
 	make_bottom_panel_item_visible(_graph_editor);
 }
+
+void VoxelGraphEditorPlugin::bottom_panel_hide() {
+	_bottom_panel_button->hide();
+}
+
+bool VoxelGraphEditorPlugin::bottom_panel_is_shown() const {
+	return _bottom_panel_button->is_visible();
+}
+
+void VoxelGraphEditorPlugin::bottom_panel_collapse() {
+	if (_graph_editor->is_visible_in_tree()) {
+		hide_bottom_panel();
+	}
+}
+
+#endif
 
 void VoxelGraphEditorPlugin::update_graph_editor_window_title() {
 	ERR_FAIL_COND(_graph_editor_window == nullptr);

@@ -233,7 +233,7 @@ public:
 	inline uint64_t get_voxel(const Vector3i pos, unsigned int channel_index) const {
 		return get_voxel(pos.x, pos.y, pos.z, channel_index);
 	}
-	inline void set_voxel(int value, const Vector3i pos, unsigned int channel_index) {
+	inline void set_voxel(uint64_t value, const Vector3i pos, unsigned int channel_index) {
 		set_voxel(value, pos.x, pos.y, pos.z, channel_index);
 	}
 
@@ -405,15 +405,23 @@ public:
 			F action_func,
 			Vector3i offset
 	) {
-		decompress_channel(channel_index0);
-		decompress_channel(channel_index1);
+		ZN_ASSERT_RETURN(channel_index0 < MAX_CHANNELS);
+		ZN_ASSERT_RETURN(channel_index1 < MAX_CHANNELS);
 		Channel &channel0 = _channels[channel_index0];
 		Channel &channel1 = _channels[channel_index1];
+		// Checked in all builds: the data is reinterpreted with the given types, so a channel with a different depth
+		// (which VoxelFormat allows) would be read and written out of bounds.
+		ZN_ASSERT_RETURN_MSG(
+				get_depth_byte_count(channel0.depth) == sizeof(Data0_T), "Channel depth doesn't match the operation"
+		);
+		ZN_ASSERT_RETURN_MSG(
+				get_depth_byte_count(channel1.depth) == sizeof(Data1_T), "Channel depth doesn't match the operation"
+		);
 #ifdef DEBUG_ENABLED
 		ZN_ASSERT_RETURN(Box3i(Vector3i(), _size).contains(box));
-		ZN_ASSERT_RETURN(get_depth_byte_count(channel0.depth) == sizeof(Data0_T));
-		ZN_ASSERT_RETURN(get_depth_byte_count(channel1.depth) == sizeof(Data1_T));
 #endif
+		decompress_channel(channel_index0);
+		decompress_channel(channel_index1);
 		Span<Data0_T> data0 = Span<uint8_t>(channel0.data, channel0.size_in_bytes).reinterpret_cast_to<Data0_T>();
 		Span<Data1_T> data1 = Span<uint8_t>(channel1.data, channel1.size_in_bytes).reinterpret_cast_to<Data1_T>();
 		for_each_index_and_pos(box, [action_func, offset, &data0, &data1](size_t i, Vector3i pos) {

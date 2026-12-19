@@ -46,6 +46,38 @@ void VoxelMeshBlock::set_render_layers_mask(int mask) {
 	if (_mesh_instance.is_valid()) {
 		_mesh_instance.set_render_layers_mask(mask);
 	}
+	if (_shadow_occluder.is_valid()) {
+		_shadow_occluder.set_render_layers_mask(mask);
+	}
+}
+
+void VoxelMeshBlock::set_shadow_occluder_mesh(
+		Ref<Mesh> mesh,
+		int render_layers_mask,
+		RenderingServerEnums::ShadowCastingSetting shadow_casting
+) {
+	if (mesh.is_null()) {
+		if (_shadow_occluder.is_valid()) {
+			_shadow_occluder.destroy();
+		}
+		return;
+	}
+	if (!_shadow_occluder.is_valid()) {
+		_shadow_occluder.create();
+		_shadow_occluder.set_interpolated(false);
+		_shadow_occluder.set_render_layers_mask(render_layers_mask);
+		_shadow_occluder.set_cast_shadows_setting(shadow_casting);
+		// TODO Should we hide it if shadow casting is off?
+		// TBH it would be even better for the user to simply turn these off in the mesher...
+		set_mesh_instance_visible(_shadow_occluder, _visible && _parent_visible);
+	}
+	_shadow_occluder.set_mesh(mesh);
+}
+
+void VoxelMeshBlock::set_shadow_occluder_mode(RenderingServerEnums::ShadowCastingSetting mode) {
+	if (_shadow_occluder.is_valid()) {
+		_shadow_occluder.set_cast_shadows_setting(mode);
+	}
 }
 
 void VoxelMeshBlock::set_mesh(
@@ -99,6 +131,9 @@ void VoxelMeshBlock::drop_mesh() {
 	if (_mesh_instance.is_valid()) {
 		_mesh_instance.destroy();
 	}
+	if (_shadow_occluder.is_valid()) {
+		_shadow_occluder.destroy();
+	}
 }
 
 void VoxelMeshBlock::set_visible(bool visible) {
@@ -117,6 +152,9 @@ void VoxelMeshBlock::_set_visible(bool visible) {
 	if (_mesh_instance.is_valid()) {
 		set_mesh_instance_visible(_mesh_instance, visible);
 	}
+	if (_shadow_occluder.is_valid()) {
+		set_mesh_instance_visible(_shadow_occluder, visible);
+	}
 }
 
 void VoxelMeshBlock::set_parent_visible(bool parent_visible) {
@@ -130,12 +168,16 @@ void VoxelMeshBlock::set_parent_visible(bool parent_visible) {
 void VoxelMeshBlock::set_parent_transform(const Transform3D &parent_transform) {
 	ZN_PROFILE_SCOPE();
 
-	if (_mesh_instance.is_valid() || _static_body.is_valid()) {
+	if (_mesh_instance.is_valid() || _shadow_occluder.is_valid() || _static_body.is_valid()) {
 		const Transform3D local_transform(Basis(), _position_in_voxels);
 		const Transform3D world_transform = parent_transform * local_transform;
 
 		if (_mesh_instance.is_valid()) {
 			_mesh_instance.set_transform(world_transform);
+		}
+
+		if (_shadow_occluder.is_valid()) {
+			_shadow_occluder.set_transform(world_transform);
 		}
 
 		if (_static_body.is_valid()) {
@@ -193,6 +235,24 @@ void VoxelMeshBlock::set_collision_margin(float margin) {
 			shape->set_margin(margin);
 		}
 	}
+}
+
+uint32_t VoxelMeshBlock::get_collision_layer() const {
+	return _static_body.is_valid() ? _static_body.get_collision_layer() : 0;
+}
+
+uint32_t VoxelMeshBlock::get_collision_mask() const {
+	return _static_body.is_valid() ? _static_body.get_collision_mask() : 0;
+}
+
+float VoxelMeshBlock::get_collision_margin() const {
+	if (_static_body.is_valid()) {
+		Ref<Shape3D> shape = _static_body.get_shape(0);
+		if (shape.is_valid()) {
+			return shape->get_margin();
+		}
+	}
+	return 0.f;
 }
 
 void VoxelMeshBlock::drop_collision() {
