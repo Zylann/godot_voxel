@@ -230,6 +230,7 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_voxel_terrain_collision_settings);
 	VOXEL_TEST(test_voxel_lod_terrain_collision_settings);
 	VOXEL_TEST(test_voxel_lod_terrain_refinement_only_around_edits);
+	VOXEL_TEST(test_voxel_lod_terrain_refinement_benchmark);
 #endif
 
 	print_line("------------ Voxel tests end -------------");
