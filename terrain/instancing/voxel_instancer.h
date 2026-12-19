@@ -249,8 +249,14 @@ private:
 			int instance_index,
 			unsigned int block_index,
 			Transform3D transform,
-			int data_block_size_po2
+			Vector3i data_block_position
 	);
+
+	// How many data blocks a render block spans along each axis (1 or 2).
+	int get_render_to_data_factor() const;
+	// Position of the data block containing a voxel, where the voxel is in the instancer's local space (LOD0 voxel
+	// units) and the data block belongs to the given LOD.
+	Vector3i get_data_block_position_from_voxel(Vector3i voxel_position, unsigned int lod_index) const;
 
 	void update_block_from_transforms(
 			int block_index,
