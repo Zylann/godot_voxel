@@ -75,7 +75,7 @@ void VoxelMemoryPool::debug_print_used_blocks(unsigned int max_count) {
 	}
 	L::debug_print_used_blocks(_debug_nonpooled_used_blocks, count, max_count, 0);
 	if (count > 0 && count > max_count) {
-		print_line(format("[...] and {} more allocs.", max_count - count));
+		print_line(format("[...] and {} more allocs.", count - max_count));
 	}
 }
 #endif
@@ -135,7 +135,10 @@ uint8_t *VoxelMemoryPool::allocate(size_t size) {
 			ZN_ASSERT(capacity >= size);
 #endif
 			block = (uint8_t *)ZN_ALLOC(capacity * sizeof(uint8_t));
-			_total_memory += size;
+			// Account the capacity actually allocated, since that is what `clear_unused_blocks` subtracts
+			if (block != nullptr) {
+				_total_memory += capacity;
+			}
 		}
 #ifdef DEBUG_ENABLED
 		if (block != nullptr) {
