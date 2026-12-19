@@ -8,7 +8,7 @@ on:
 
 jobs:
   build_binaries:
-    uses: Zylann/godot_voxel/.github/workflows/extension_builds.yml@master
+    uses: ./.github/workflows/extension_builds.yml
     with:
       # "stable" version tags exist, but they actually seem to mark the first commit that supported a given Godot
       # version. So if fixes were pushed after that, it wouldn't have them. So we have to target the branch instead.
