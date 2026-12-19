@@ -39,26 +39,6 @@ inline void free_channel_data(uint8_t *data, uint32_t size, VoxelBuffer::Allocat
 	}
 }
 
-// uint64_t g_depth_max_values[] = {
-// 	0xff, // 8
-// 	0xffff, // 16
-// 	0xffffffff, // 32
-// 	0xffffffffffffffff // 64
-// };
-
-// inline uint64_t get_max_value_for_depth(VoxelBuffer::Depth d) {
-// 	CRASH_COND(d < 0 || d >= VoxelBuffer::DEPTH_COUNT);
-// 	return g_depth_max_values[d];
-// }
-
-// inline uint64_t clamp_value_for_depth(uint64_t value, VoxelBuffer::Depth d) {
-// 	const uint64_t max_val = get_max_value_for_depth(d);
-// 	if (value >= max_val) {
-// 		return max_val;
-// 	}
-// 	return value;
-// }
-
 const char *VoxelBuffer::get_channel_name(const ChannelId id) {
 	switch (id) {
 		case CHANNEL_TYPE:
@@ -133,10 +113,6 @@ uint64_t VoxelBuffer::get_default_indices_raw_value(const Depth depth) {
 			return 0;
 	}
 }
-
-// VoxelBuffer::VoxelBuffer() {
-// 	init_channel_defaults();
-// }
 
 VoxelBuffer::VoxelBuffer(Allocator allocator) {
 	init_channel_defaults();

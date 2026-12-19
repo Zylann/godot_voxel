@@ -108,8 +108,6 @@ def get_sources(env, is_editor_build):
         "util/noise/spot_noise_gd.cpp",
         "util/string/*.cpp",
         "util/thread/thread.cpp",
-        "util/thread/spatial_lock_2d.cpp",
-        "util/thread/spatial_lock_3d.cpp",
         "util/tasks/*.cpp",
         "util/tasks/godot/*.cpp",
 

@@ -159,6 +159,22 @@ inline VoxelSingleValue get_voxel_sv(VoxelBuffer &vb, Vector3i pos, unsigned int
 	return v;
 }
 
+VoxelSingleValue VoxelData::generate_single_with_modifiers(
+		VoxelGenerator &generator,
+		const Vector3i pos,
+		const unsigned int channel_index
+) const {
+	VoxelSingleValue value = generator.generate_single(pos, channel_index);
+#ifdef VOXEL_ENABLE_MODIFIERS
+	if (channel_index == VoxelBuffer::CHANNEL_SDF) {
+		float sdf = value.f;
+		_modifiers.apply(sdf, to_vec3f(pos));
+		value.f = sdf;
+	}
+#endif
+	return value;
+}
+
 // TODO Piggyback on `copy`? The implementation is quite complex, and it's not supposed to be an efficient use case
 VoxelSingleValue VoxelData::get_voxel(Vector3i pos, unsigned int channel_index, VoxelSingleValue defval) const {
 	// ZN_PROFILE_SCOPE();
@@ -177,32 +193,18 @@ VoxelSingleValue VoxelData::get_voxel(Vector3i pos, unsigned int channel_index, 
 
 		const Lod &data_lod0 = _lods[0];
 
-		data_lod0.spatial_lock.lock_read(BoxBounds3i::from_position(block_pos));
-
-		std::shared_ptr<VoxelBuffer> voxels = try_get_voxel_buffer_with_lock(data_lod0, block_pos, generate);
-
-		if (voxels == nullptr) {
-			data_lod0.spatial_lock.unlock_read(BoxBounds3i::from_position(block_pos));
-
-			// No voxel data. We know everything is loaded when data streaming is not used, so try to generate directly.
-			// TODO We should be able to get a value if modifiers are used but not a base generator
-			Ref<VoxelGenerator> generator = get_generator();
-			if (generator.is_valid()) {
-				VoxelSingleValue value = generator->generate_single(pos, channel_index);
-#ifdef VOXEL_ENABLE_MODIFIERS
-				if (channel_index == VoxelBuffer::CHANNEL_SDF) {
-					float sdf = value.f;
-					_modifiers.apply(sdf, to_vec3f(pos));
-					value.f = sdf;
-				}
-#endif
-				return value;
+		{
+			SpatialLock3D::Read srlock(data_lod0.spatial_lock, BoxBounds3i::from_position(block_pos));
+			std::shared_ptr<VoxelBuffer> voxels = try_get_voxel_buffer_with_lock(data_lod0, block_pos, generate);
+			if (voxels != nullptr) {
+				return get_voxel_sv(*voxels, data_lod0.map.to_local(pos), channel_index);
 			}
-		} else {
-			const Vector3i rpos = data_lod0.map.to_local(pos);
-			const VoxelSingleValue sv = get_voxel_sv(*voxels, rpos, channel_index);
-			data_lod0.spatial_lock.unlock_read(BoxBounds3i::from_position(block_pos));
-			return sv;
+		}
+		// No voxel data. We know everything is loaded when data streaming is not used, so try to generate directly.
+		// TODO We should be able to get a value if modifiers are used but not a base generator
+		Ref<VoxelGenerator> generator = get_generator();
+		if (generator.is_valid()) {
+			return generate_single_with_modifiers(*generator.ptr(), pos, channel_index);
 		}
 		return defval;
 
@@ -217,33 +219,19 @@ VoxelSingleValue VoxelData::get_voxel(Vector3i pos, unsigned int channel_index, 
 		for (unsigned int lod_index = 0; lod_index < lod_count; ++lod_index) {
 			const Lod &data_lod = _lods[lod_index];
 
-			data_lod.spatial_lock.lock_read(BoxBounds3i::from_position(block_pos));
-
-			std::shared_ptr<VoxelBuffer> voxels = try_get_voxel_buffer_with_lock(data_lod, block_pos, generate);
-
-			if (voxels != nullptr) {
-				const VoxelSingleValue sv = get_voxel_sv(*voxels, data_lod.map.to_local(voxel_pos), channel_index);
-				data_lod.spatial_lock.unlock_read(BoxBounds3i::from_position(block_pos));
-				return sv;
-
-			} else {
-				data_lod.spatial_lock.unlock_read(BoxBounds3i::from_position(block_pos));
-
-				if (generate) {
-					// TODO We should be able to get a value if modifiers are used but not a base generator
-					if (generator.is_valid()) {
-						VoxelSingleValue value = generator->generate_single(pos, channel_index);
-#ifdef VOXEL_ENABLE_MODIFIERS
-						if (channel_index == VoxelBuffer::CHANNEL_SDF) {
-							float sdf = value.f;
-							_modifiers.apply(sdf, to_vec3f(pos));
-							value.f = sdf;
-						}
-#endif
-						return value;
-					} else {
-						return defval;
-					}
+			{
+				SpatialLock3D::Read srlock(data_lod.spatial_lock, BoxBounds3i::from_position(block_pos));
+				std::shared_ptr<VoxelBuffer> voxels = try_get_voxel_buffer_with_lock(data_lod, block_pos, generate);
+				if (voxels != nullptr) {
+					return get_voxel_sv(*voxels, data_lod.map.to_local(voxel_pos), channel_index);
+				}
+			}
+			if (generate) {
+				// TODO We should be able to get a value if modifiers are used but not a base generator
+				if (generator.is_valid()) {
+					return generate_single_with_modifiers(*generator.ptr(), pos, channel_index);
+				} else {
+					return defval;
 				}
 			}
 

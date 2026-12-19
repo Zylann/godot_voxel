@@ -173,6 +173,7 @@ void run_voxel_tests(const testing::TestOptions &options) {
 	VOXEL_TEST(test_box_blur);
 	VOXEL_TEST(test_threaded_task_postponing);
 	VOXEL_TEST(test_spatial_lock_misc);
+	VOXEL_TEST(test_spatial_lock_2d);
 	VOXEL_TEST(test_spatial_lock_spam);
 	VOXEL_TEST(test_spatial_lock_dependent_map_chunks);
 	VOXEL_TEST(test_discord_soakil_copypaste);

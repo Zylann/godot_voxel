@@ -120,13 +120,14 @@ uint8_t *VoxelMemoryPool::allocate(size_t size) {
 	} else {
 		const unsigned int pot = get_pool_index_from_size(size);
 		Pool &pool = _pot_pools[pot];
-		pool.mutex.lock();
-		if (pool.blocks.size() > 0) {
-			block = pool.blocks.back();
-			pool.blocks.pop_back();
-			pool.mutex.unlock();
-		} else {
-			pool.mutex.unlock();
+		{
+			MutexLock lock(pool.mutex);
+			if (pool.blocks.size() > 0) {
+				block = pool.blocks.back();
+				pool.blocks.pop_back();
+			}
+		}
+		if (block == nullptr) {
 			ZN_PROFILE_SCOPE_NAMED("new alloc");
 			// All allocations done in this pool have the same size,
 			// which must be greater or equal to `size`

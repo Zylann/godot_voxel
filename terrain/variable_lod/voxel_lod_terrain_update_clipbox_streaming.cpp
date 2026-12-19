@@ -662,67 +662,6 @@ void process_data_blocks_sliding_box(
 	// state.clipbox_streaming.lod_distance_in_data_chunks_previous_update = lod_distance_in_data_chunks;
 }
 
-// TODO Copypasta from octree streaming file
-VoxelLodTerrainUpdateData::MeshBlockState &insert_new(
-		StdUnorderedMap<Vector3i, VoxelLodTerrainUpdateData::MeshBlockState> &mesh_map,
-		Vector3i pos
-) {
-#ifdef DEBUG_ENABLED
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	static VoxelLodTerrainUpdateData::MeshBlockState s_default;
-	ERR_FAIL_COND_V(mesh_map.find(pos) != mesh_map.end(), s_default);
-#endif
-	// C++ standard says if the element is not present, it will be default-constructed.
-	// So here is how to insert a default, non-movable struct into an unordered_map.
-	// https://stackoverflow.com/questions/22229773/map-unordered-map-with-non-movable-default-constructible-value-type
-	VoxelLodTerrainUpdateData::MeshBlockState &block = mesh_map[pos];
-
-	// This approach doesn't compile, had to workaround with the writing [] operator.
-	/*
-	auto p = lod.mesh_map_state.map.emplace(pos, VoxelLodTerrainUpdateData::MeshBlockState());
-	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
-	CRASH_COND(p.second == false);
-	*/
-
-	return block;
-}
-
-inline Vector3i get_relative_child_position(unsigned int child_index) {
-	return Vector3i( //
-			(child_index & 1), //
-			((child_index & 2) >> 1), //
-			((child_index & 4) >> 2)
-	);
-}
-
-inline Vector3i get_child_position(Vector3i parent_position, unsigned int child_index) {
-	return parent_position * 2 + get_relative_child_position(child_index);
-}
-
-// void hide_children_recursive(
-// 		VoxelLodTerrainUpdateData::State &state, unsigned int parent_lod_index, Vector3i parent_cpos) {
-// 	ZN_ASSERT_RETURN(parent_lod_index > 0);
-// 	const unsigned int lod_index = parent_lod_index - 1;
-// 	VoxelLodTerrainUpdateData::Lod &lod = state.lods[lod_index];
-
-// 	for (unsigned int child_index = 0; child_index < 8; ++child_index) {
-// 		const Vector3i cpos = get_child_position(parent_cpos, child_index);
-// 		auto mesh_it = lod.mesh_map_state.map.find(cpos);
-
-// 		if (mesh_it != lod.mesh_map_state.map.end()) {
-// 			VoxelLodTerrainUpdateData::MeshBlockState &mesh_block = mesh_it->second;
-
-// 			if (mesh_block.active) {
-// 				mesh_block.active = false;
-// 				lod.mesh_blocks_to_deactivate.push_back(cpos);
-
-// 			} else if (lod_index > 0) {
-// 				hide_children_recursive(state, lod_index, cpos);
-// 			}
-// 		}
-// 	}
-// }
-
 inline void schedule_mesh_load(
 		StdVector<VoxelLodTerrainUpdateData::MeshToUpdate> &update_list,
 		Vector3i bpos,
@@ -774,7 +713,7 @@ void view_mesh_box(
 
 		if (mesh_block_it == lod.mesh_map_state.map.end()) {
 			// RWLockWrite wlock(lod.mesh_map_state.map_lock);
-			mesh_block = &insert_new(lod.mesh_map_state.map, bpos);
+			mesh_block = &insert_new_mesh_block_state(lod.mesh_map_state.map, bpos);
 
 			// if (is_full_load_mode) {
 			// 	// Everything is loaded up-front, so we directly trigger meshing instead of
@@ -1504,7 +1443,7 @@ void update_mesh_block_load(
 		if (lod_index > 0) {
 			const unsigned int child_lod_index = lod_index - 1;
 			for (unsigned int child_index = 0; child_index < 8; ++child_index) {
-				const Vector3i child_bpos = get_child_position(bpos, child_index);
+				const Vector3i child_bpos = LodOctree::get_child_position(bpos, child_index);
 				update_mesh_block_load(state, child_bpos, child_lod_index, lod_count, feature_index);
 			}
 		}
@@ -1534,7 +1473,7 @@ void update_mesh_block_load(
 			// Test if all siblings are loaded
 			// TODO This needs to be optimized. Store a cache in parent?
 			for (unsigned int sibling_index = 0; sibling_index < 8; ++sibling_index) {
-				const Vector3i sibling_bpos = get_child_position(parent_bpos, sibling_index);
+				const Vector3i sibling_bpos = LodOctree::get_child_position(parent_bpos, sibling_index);
 				auto sibling_it = lod.mesh_map_state.map.find(sibling_bpos);
 				if (sibling_it == lod.mesh_map_state.map.end()) {
 					// Finding this in the mesh map would be weird due to subdivision rules. We don't expect a sibling
@@ -1556,7 +1495,7 @@ void update_mesh_block_load(
 
 				// Show siblings
 				for (unsigned int sibling_index = 0; sibling_index < 8; ++sibling_index) {
-					const Vector3i sibling_bpos = get_child_position(parent_bpos, sibling_index);
+					const Vector3i sibling_bpos = LodOctree::get_child_position(parent_bpos, sibling_index);
 					auto sibling_it = lod.mesh_map_state.map.find(sibling_bpos);
 					VoxelLodTerrainUpdateData::MeshBlockState &sibling = sibling_it->second;
 					// TODO Optimize: if that sibling itself subdivides, it should not need to be made visible.
@@ -1567,7 +1506,7 @@ void update_mesh_block_load(
 						// Check if children are loaded too
 						const unsigned int child_lod_index = lod_index - 1;
 						for (unsigned int child_index = 0; child_index < 8; ++child_index) {
-							const Vector3i child_bpos = get_child_position(sibling_bpos, child_index);
+							const Vector3i child_bpos = LodOctree::get_child_position(sibling_bpos, child_index);
 							update_mesh_block_load(state, child_bpos, child_lod_index, lod_count, feature_index);
 						}
 					}

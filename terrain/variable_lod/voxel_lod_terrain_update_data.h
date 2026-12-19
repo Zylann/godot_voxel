@@ -8,6 +8,7 @@
 #include "../../util/containers/std_map.h"
 #include "../../util/containers/std_unordered_map.h"
 #include "../../util/containers/std_vector.h"
+#include "../../util/errors.h"
 #include "../../util/safe_ref_count.h"
 #include "../../util/tasks/cancellation_token.h"
 #include "../voxel_mesh_map.h"
@@ -381,6 +382,23 @@ struct VoxelLodTerrainUpdateData {
 		completion_cv.notify_all();
 	}
 };
+
+// Inserts a default-constructed mesh block state at a position that must not be in the map yet.
+// Used by both octree and clipbox streaming.
+inline VoxelLodTerrainUpdateData::MeshBlockState &insert_new_mesh_block_state(
+		StdUnorderedMap<Vector3i, VoxelLodTerrainUpdateData::MeshBlockState> &mesh_map,
+		const Vector3i pos
+) {
+#ifdef DEBUG_ENABLED
+	// We got here because the map didn't contain the element. If it did contain it already, that's a bug.
+	static VoxelLodTerrainUpdateData::MeshBlockState s_default;
+	ZN_ASSERT_RETURN_V(mesh_map.find(pos) == mesh_map.end(), s_default);
+#endif
+	// The [] operator default-constructs the element when it is not present. `MeshBlockState` is not movable, so
+	// `emplace` can't be used.
+	// https://stackoverflow.com/questions/22229773/map-unordered-map-with-non-movable-default-constructible-value-type
+	return mesh_map[pos];
+}
 
 } // namespace voxel
 } // namespace zylann

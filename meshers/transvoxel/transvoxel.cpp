@@ -248,7 +248,8 @@ void build_regular_mesh(
 							(sdf_data[data_index + n001] > isolevel) == s &&
 							(sdf_data[data_index + n011] > isolevel) == s &&
 							(sdf_data[data_index + n101] > isolevel) == s &&
-							(sdf_data[data_index + n111] > isolevel) == s) {
+							(sdf_data[data_index + n111] > isolevel) == s
+					) {
 						// Not crossing the isolevel, this cell won't produce any geometry.
 						// We must figure this out as fast as possible, because it will happen a lot.
 						continue;
@@ -434,8 +435,8 @@ void build_regular_mesh(
 							if (cell_border_mask > 0) {
 								secondary = get_secondary_position(primaryf, normal, lod_index, block_size);
 								vertex_border_mask =
-										(get_border_mask(p0, block_size_scaled) & get_border_mask(p1, block_size_scaled)
-										);
+										(get_border_mask(p0, block_size_scaled) &
+										 get_border_mask(p1, block_size_scaled));
 							}
 
 							cell_vertex_indices[vertex_index] = output.add_vertex(
@@ -802,7 +803,8 @@ void build_transition_mesh(
 						(sdf_data[data_index + fn21] > isolevel) == s && //
 						(sdf_data[data_index + fn02] > isolevel) == s && //
 						(sdf_data[data_index + fn12] > isolevel) == s && //
-						(sdf_data[data_index + fn22] > isolevel) == s) {
+						(sdf_data[data_index + fn22] > isolevel) == s
+				) {
 					// Not crossing the isolevel, this cell won't produce any geometry.
 					// We must figure this out as fast as possible, because it will happen a lot.
 					continue;
@@ -1124,32 +1126,13 @@ Span<const T> get_or_decompress_channel(const VoxelBuffer &voxels, StdVector<T> 
 // It must be done on the whole buffer to ensure consistency (and not after early cell rejection),
 // otherwise it can create gaps in the final mesh.
 //
-// Not used anymore for now, but if we get this problem again we may have to investigate.
+// That fix (`apply_zero_sdf_fix`) is no longer in the code; version control has it if the problem comes back.
 //
 // 2023/12/28 update:
 // Jolt physics really doesn't like degenerate meshes and throws errors, unlike GodotPhysics and Bullet. Entire meshes
 // can be like that because there could be a voxel buffer filled with > 0 SDF, except one which is zero, and since zero
 // is considered "inside", case 223 triggers and produces a bunch of vertices at the exact same position.
 // Fixed for now by clamping vertex interpolation away from cell corners (see `edge_clamp_margin`).
-//
-/*template <typename Sdf_T>
-Span<const Sdf_T> apply_zero_sdf_fix(Span<const Sdf_T> p_sdf_data) {
-	ZN_PROFILE_SCOPE();
-
-	static thread_local StdVector<Sdf_T> s_sdf_backing_buffer;
-	StdVector<Sdf_T> &sdf_data = s_sdf_backing_buffer;
-
-	sdf_data.resize(p_sdf_data.size());
-	memcpy(sdf_data.data(), p_sdf_data.data(), p_sdf_data.size());
-
-	for (auto it = sdf_data.begin(); it != sdf_data.end(); ++it) {
-		if (*it == get_isolevel<Sdf_T>()) {
-			// Assuming Sdf_T is an integer. Might not be needed for floats.
-			*it += 1;
-		}
-	}
-	return to_span_const(sdf_data);
-}*/
 
 // TODO Candidate for temp allocator
 StdVector<uint16_t> &get_tls_weights_backing_buffer_u16() {

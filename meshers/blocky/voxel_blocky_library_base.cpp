@@ -811,51 +811,6 @@ void generate_side_culling_matrix(BakedLibrary &baked_data) {
 	}
 
 	generate_library_cutout_sides(baked_data);
-
-	// DEBUG
-	/*print_line("");
-	print_line("Side culling matrix");
-	print_line("-------------------------");
-	for (unsigned int i = 0; i < _side_pattern_count; ++i) {
-		const Pattern &p = patterns[i];
-		String line = String("[{0}] - ").format(varray(i));
-		for (unsigned int j = 0; j < p.occurrences.size(); ++j) {
-			TypeAndSide ts = p.occurrences[j];
-			line += String("T{0}-{1} ").format(varray(ts.type, ts.side));
-		}
-		print_line(line);
-
-		Ref<Image> im;
-		im.instance();
-		im->create(RASTER_SIZE, RASTER_SIZE, false, Image::FORMAT_RGB8);
-		im->lock();
-		for (int y = 0; y < RASTER_SIZE; ++y) {
-			for (int x = 0; x < RASTER_SIZE; ++x) {
-				if (p.bitmap.test(x + y * RASTER_SIZE)) {
-					im->set_pixel(x, y, Color(1, 1, 1));
-				} else {
-					im->set_pixel(x, y, Color(0, 0, 0));
-				}
-			}
-		}
-		im->unlock();
-		im->save_png(line + ".png");
-	}
-	{
-		unsigned int i = 0;
-		for (unsigned int bi = 0; bi < _side_pattern_count; ++bi) {
-			String line;
-			for (unsigned int ai = 0; ai < _side_pattern_count; ++ai, ++i) {
-				if (_side_pattern_culling.get(i)) {
-					line += "o ";
-				} else {
-					line += "- ";
-				}
-			}
-			print_line(line);
-		}
-	}
-	print_line("");*/
 }
 
 } // namespace blocky

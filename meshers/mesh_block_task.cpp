@@ -269,20 +269,6 @@ Ref<ArrayMesh> build_mesh(
 		mesh_material_indices.push_back(surface.material_index);
 	}
 
-	// Debug code to highlight vertex sharing
-	/*if (mesh->get_surface_count() > 0) {
-		Array wireframe_surface = generate_debug_seams_wireframe_surface(mesh, 0);
-		if (wireframe_surface.size() > 0) {
-			const int wireframe_surface_index = mesh->get_surface_count();
-			mesh->add_surface_from_arrays(Mesh::PRIMITIVE_LINES, wireframe_surface);
-			Ref<SpatialMaterial> line_material;
-			line_material.instance();
-			line_material->set_flag(SpatialMaterial::FLAG_UNSHADED, true);
-			line_material->set_albedo(Color(1.0, 0.0, 1.0));
-			mesh->surface_set_material(wireframe_surface_index, line_material);
-		}
-	}*/
-
 	if (mesh.is_valid() && zylann::godot::is_mesh_empty(**mesh)) {
 		mesh = Ref<Mesh>();
 	}
@@ -467,39 +453,6 @@ void MeshBlockTask::gather_voxels_cpu() {
 			nullptr,
 			nullptr
 	);
-
-	// Could cache generator data from here if it was safe to write into the map
-	/*if (data != nullptr && cache_generated_blocks) {
-		const CubicAreaInfo area_info = get_cubic_area_info_from_size(blocks.size());
-		ERR_FAIL_COND(!area_info.is_valid());
-
-		VoxelDataLodMap::Lod &lod = data->lods[lod_index];
-
-		// Note, this box does not include neighbors!
-		const Vector3i min_bpos = position * area_info.mesh_block_size_factor;
-		const Vector3i max_bpos = min_bpos + Vector3iUtil::create(area_info.edge_size - 2);
-
-		Vector3i bpos;
-		for (bpos.z = min_bpos.z; bpos.z < max_bpos.z; ++bpos.z) {
-			for (bpos.x = min_bpos.x; bpos.x < max_bpos.x; ++bpos.x) {
-				for (bpos.y = min_bpos.y; bpos.y < max_bpos.y; ++bpos.y) {
-					// {
-					// 	RWLockRead rlock(lod.map_lock);
-					// 	VoxelDataBlock *block = lod.map.get_block(bpos);
-					// 	if (block != nullptr && (block->is_edited() || block->is_modified())) {
-					// 		continue;
-					// 	}
-					// }
-					std::shared_ptr<VoxelBuffer> &cache_buffer = make_shared_instance<VoxelBuffer>();
-					cache_buffer->copy_format(voxels);
-					const Vector3i min_src_pos =
-							(bpos - min_bpos) * data_block_size + Vector3iUtil::create(min_padding);
-					cache_buffer->copy_from(voxels, min_src_pos, min_src_pos + cache_buffer->get_size(), Vector3i());
-					// TODO Where to put voxels? Can't safely write to data at the moment.
-				}
-			}
-		}
-	}*/
 }
 
 void MeshBlockTask::build_mesh() {
