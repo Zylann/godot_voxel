@@ -67,26 +67,11 @@ void VoxelMeshBlockVLT::set_mesh(
 	// which is killing performance when LOD is used (i.e many meshes are in pool but hidden)
 	// This needs investigation.
 
-	if (shadow_occluder_mesh.is_null()) {
-		if (_shadow_occluder.is_valid()) {
-			_shadow_occluder.destroy();
-		}
-	} else {
-		if (!_shadow_occluder.is_valid()) {
-			_shadow_occluder.create();
-			_shadow_occluder.set_interpolated(false);
-			_shadow_occluder.set_render_layers_mask(render_layers_mask);
-#ifdef TOOLS_ENABLED
-			_shadow_occluder.set_cast_shadows_setting(shadow_occluder_mode);
-#else
-			_shadow_occluder.set_cast_shadows_setting(RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
+#ifndef TOOLS_ENABLED
+	const RenderingServerEnums::ShadowCastingSetting shadow_occluder_mode =
+			RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
 #endif
-			// TODO Should we hide it if shadow casting is off?
-			// TBH it would be even better for the user to simply turn these off in the mesher...
-			set_mesh_instance_visible(_shadow_occluder, _visible && _parent_visible);
-		}
-		_shadow_occluder.set_mesh(shadow_occluder_mesh);
-	}
+	set_shadow_occluder_mesh(shadow_occluder_mesh, render_layers_mask, shadow_occluder_mode);
 
 	if (mesh.is_valid()) {
 		if (!_mesh_instance.is_valid()) {
@@ -131,9 +116,7 @@ void VoxelMeshBlockVLT::drop_visuals() {
 	}
 	FreeMeshTask::try_add_and_destroy(_mesh_instance);
 
-	if (_shadow_occluder.is_valid()) {
-		_shadow_occluder.destroy();
-	}
+	set_shadow_occluder_mesh(Ref<Mesh>(), 0, RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
 
 	for (unsigned int i = 0; i < _transition_mesh_instances.size(); ++i) {
 		DirectMeshInstance &tmi = _transition_mesh_instances[i];
@@ -242,10 +225,6 @@ void VoxelMeshBlockVLT::set_visible(bool visible) {
 void VoxelMeshBlockVLT::_set_visible(bool visible) {
 	VoxelMeshBlock::_set_visible(visible);
 
-	if (_shadow_occluder.is_valid()) {
-		set_mesh_instance_visible(_shadow_occluder, visible);
-	}
-
 	for (unsigned int dir = 0; dir < _transition_mesh_instances.size(); ++dir) {
 		DirectMeshInstance &mi = _transition_mesh_instances[dir];
 		if (mi.is_valid()) {
@@ -345,7 +324,7 @@ void VoxelMeshBlockVLT::set_parent_visible(bool parent_visible) {
 void VoxelMeshBlockVLT::set_parent_transform(const Transform3D &parent_transform) {
 	ZN_PROFILE_SCOPE();
 
-	if (_mesh_instance.is_valid() || _static_body.is_valid()) {
+	if (_mesh_instance.is_valid() || _shadow_occluder.is_valid() || _static_body.is_valid()) {
 		// TODO Optimize: could be optimized due to the basis being identity
 		const Transform3D local_transform(Basis(), _position_in_voxels);
 		const Transform3D world_transform = parent_transform * local_transform;

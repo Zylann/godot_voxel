@@ -43,7 +43,20 @@ public:
 	);
 	Ref<Mesh> get_mesh() const;
 	bool has_mesh() const;
+	// Drops the mesh and the shadow occluder
 	void drop_mesh();
+
+	// Mesh rendered only into shadows (see VoxelMesherBlocky). This has to be a separate mesh instance because Godot
+	// doesn't support setting `cast_shadow` mode per mesh surface. A null mesh removes it.
+	void set_shadow_occluder_mesh(
+			Ref<Mesh> mesh,
+			int render_layers_mask,
+			RenderingServerEnums::ShadowCastingSetting shadow_casting
+	);
+	void set_shadow_occluder_mode(RenderingServerEnums::ShadowCastingSetting mode);
+	bool has_shadow_occluder() const {
+		return _shadow_occluder.is_valid();
+	}
 
 	// Note, GIMode is not stored per block, it is a shared option so we provide it in several functions.
 	// Call this function only if the mesh block already exists and has not changed mesh
@@ -90,6 +103,7 @@ protected:
 	Vector3i _position_in_voxels;
 
 	zylann::godot::DirectMeshInstance _mesh_instance;
+	zylann::godot::DirectMeshInstance _shadow_occluder;
 	zylann::godot::DirectStaticBody _static_body;
 	Ref<World3D> _world;
 
@@ -104,6 +118,7 @@ protected:
 struct VoxelMeshBlockInfo {
 	bool exists = false;
 	bool has_mesh = false;
+	bool has_shadow_occluder = false;
 	bool visible = false;
 	bool has_collision_shape = false;
 	bool collision_enabled = false;
@@ -114,6 +129,7 @@ inline VoxelMeshBlockInfo get_mesh_block_info(const VoxelMeshBlock *block) {
 	if (block != nullptr) {
 		info.exists = true;
 		info.has_mesh = block->has_mesh();
+		info.has_shadow_occluder = block->has_shadow_occluder();
 		info.visible = block->is_visible();
 		info.has_collision_shape = block->has_collision_shape();
 		info.collision_enabled = block->is_collision_enabled();

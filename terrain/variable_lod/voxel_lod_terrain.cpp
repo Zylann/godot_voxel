@@ -33,6 +33,7 @@
 #include "../../util/thread/mutex.h"
 #include "../../util/thread/rw_lock.h"
 #include "../free_mesh_task.h"
+#include "../mesh_block_lifecycle.h"
 #include "../voxel_save_completion_tracker.h"
 #include "voxel_lod_terrain_update_task.h"
 
@@ -1766,22 +1767,14 @@ inline void set_block_collision_shape(
 		Ref<Shape3D> shape,
 		const uint64_t now
 ) {
-	bool debug_collisions = false;
-	if (terrain.is_inside_tree()) {
-		const SceneTree *scene_tree = terrain.get_tree();
-#if DEBUG_ENABLED
-		if (shape.is_valid()) {
-			const Color debug_color = zylann::godot::get_shape_3d_default_color(*scene_tree);
-			zylann::godot::set_shape_3d_debug_color(**shape, debug_color);
-		}
-#endif
-		debug_collisions = scene_tree->is_debugging_collisions_hint();
-	}
-
-	block.set_collision_shape(shape, debug_collisions, &terrain, terrain.get_collision_margin());
-
-	block.set_collision_layer(terrain.get_collision_layer());
-	block.set_collision_mask(terrain.get_collision_mask());
+	set_mesh_block_collision_shape(
+			block,
+			shape,
+			terrain,
+			{ terrain.get_collision_margin(),
+			  static_cast<uint32_t>(terrain.get_collision_layer()),
+			  static_cast<uint32_t>(terrain.get_collision_mask()) }
+	);
 	block.last_collider_update_time = now;
 	block.deferred_collider_data.reset();
 }
@@ -1882,36 +1875,11 @@ void VoxelLodTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 
 	VoxelMesher::Output &mesh_data = ob.surfaces;
 
-	Ref<ArrayMesh> mesh;
-	Ref<ArrayMesh> shadow_occluder_mesh;
+	MeshBlockMeshes meshes;
 	if (ob.visual_was_required && visual_expected) {
-		// TODO Candidate for temp allocator
-		StdVector<uint16_t> material_indices;
-		if (ob.has_mesh_resource) {
-			// The mesh was already built as part of the threaded task
-			mesh = ob.mesh;
-			shadow_occluder_mesh = ob.shadow_occluder_mesh;
-			// It can be empty
-			material_indices = std::move(ob.mesh_material_indices);
-		} else {
-			// Can't build meshes in threads, do it here
-			mesh = build_mesh(
-					to_span_const(ob.surfaces.surfaces),
-					mesh_data.primitive_type,
-					mesh_data.mesh_flags,
-					material_indices
-			);
-			shadow_occluder_mesh = build_mesh(ob.surfaces.shadow_occluder);
-		}
-		if (mesh.is_valid()) {
-			const unsigned int surface_count = mesh->get_surface_count();
-			for (unsigned int surface_index = 0; surface_index < surface_count; ++surface_index) {
-				const unsigned int material_index = material_indices[surface_index];
-				Ref<Material> material = _mesher->get_material_by_index(material_index);
-				mesh->surface_set_material(surface_index, material);
-			}
-		}
+		meshes = build_mesh_block_meshes(ob, **_mesher);
 	}
+	Ref<ArrayMesh> &mesh = meshes.mesh;
 
 	// TODO We could simplify this by having a flag returned by MeshTask saying it's actually empty
 	if (mesh.is_null() && voxel::is_mesh_empty(to_span(ob.surfaces.surfaces)) &&
@@ -2023,9 +1991,8 @@ void VoxelLodTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 		}
 
 #ifdef TOOLS_ENABLED
-		const RenderingServerEnums::ShadowCastingSetting shadow_occluder_mode = _debug_draw_shadow_occluders
-				? RenderingServerEnums::SHADOW_CASTING_SETTING_ON
-				: RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
+		const RenderingServerEnums::ShadowCastingSetting shadow_occluder_mode =
+				get_shadow_occluder_mode(_debug_draw_shadow_occluders);
 #endif
 
 		block->set_mesh(
@@ -2033,7 +2000,7 @@ void VoxelLodTerrain::apply_mesh_update(VoxelEngine::BlockMeshOutput &ob) {
 				get_gi_mode(),
 				RenderingServerEnums::ShadowCastingSetting(get_shadow_casting()),
 				get_render_layers_mask(),
-				shadow_occluder_mesh,
+				meshes.shadow_occluder_mesh,
 				ob.surfaces.collision_surface.submesh_vertex_end,
 				ob.surfaces.collision_surface.submesh_index_end
 #ifdef TOOLS_ENABLED
@@ -3298,9 +3265,7 @@ void VoxelLodTerrain::debug_set_draw_shadow_occluders(bool enable) {
 		return;
 	}
 	_debug_draw_shadow_occluders = enable;
-	const RenderingServerEnums::ShadowCastingSetting mode = enable
-			? RenderingServerEnums::SHADOW_CASTING_SETTING_ON
-			: RenderingServerEnums::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
+	const RenderingServerEnums::ShadowCastingSetting mode = get_shadow_occluder_mode(enable);
 	for (VoxelMeshMap<VoxelMeshBlockVLT> &mesh_map : _mesh_maps_per_lod) {
 		mesh_map.for_each_block([mode](VoxelMeshBlockVLT &block) { //
 			block.set_shadow_occluder_mode(mode);

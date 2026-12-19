@@ -11,6 +11,8 @@ void test_voxel_lod_terrain_clipbox_streaming_meshing_collision();
 void test_voxel_lod_terrain_octree_edit_save_reload();
 void test_voxel_lod_terrain_clipbox_edit_save_reload();
 void test_voxel_lod_terrain_collisions_disabled();
+void test_voxel_terrain_blocky_shadow_occluder();
+void test_voxel_lod_terrain_blocky_shadow_occluder();
 
 } // namespace zylann::voxel::tests
 
