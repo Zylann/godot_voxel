@@ -5,7 +5,7 @@
 #include "../../util/godot/classes/button.h"
 #include "../../util/godot/classes/display_server.h"
 #include "../../util/godot/classes/editor_file_dialog.h"
-#include "../../util/godot/classes/editor_quick_open.h"
+#include "../../util/godot/classes/editor_interface.h"
 #include "../../util/godot/classes/font.h"
 #include "../../util/godot/classes/input_event_key.h"
 #include "../../util/godot/classes/label.h"
@@ -19,15 +19,12 @@
 #include "../../util/godot/core/array.h"
 #include "../../util/godot/core/keyboard.h"
 #include "../../util/godot/core/string.h"
+#include "../../util/godot/core/typed_array.h"
 #include "../../util/godot/editor_scale.h"
 #include "graph_nodes_doc_data.h"
 
 #ifdef ZN_GODOT
-
-#include <editor/editor_node.h>
-
 #include "../../util/godot/core/callable_mp.h"
-
 #endif
 
 namespace zylann::voxel {
@@ -213,8 +210,6 @@ VoxelGraphNodeDialog::VoxelGraphNodeDialog() {
 				item.id = ID_FUNCTION_BROWSE;
 				_items.push_back(item);
 			}
-			// TODO GDX: EditorQuickOpen is not exposed to extensions
-#ifdef ZN_GODOT
 			{
 				Item item;
 				item.name = ZN_TTR("Quick Open Custom Function...");
@@ -223,7 +218,6 @@ VoxelGraphNodeDialog::VoxelGraphNodeDialog() {
 				item.id = ID_FUNCTION_QUICK_OPEN;
 				_items.push_back(item);
 			}
-#endif
 			continue;
 		}
 
@@ -380,14 +374,11 @@ void VoxelGraphNodeDialog::on_tree_item_activated() {
 		zylann::godot::popup_file_dialog(*_function_file_dialog);
 
 	} else if (id == ID_FUNCTION_QUICK_OPEN) {
-#ifdef ZN_GODOT
-		Vector<StringName> base_types;
+		TypedArray<StringName> base_types;
 		base_types.append(pg::VoxelGraphFunction::get_class_static());
-		EditorQuickOpenDialog *quick_open_dialog = EditorNode::get_singleton()->get_quick_open_dialog();
-		quick_open_dialog->popup_dialog(
-				base_types, callable_mp(this, &VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected)
+		EditorInterface::get_singleton()->popup_quick_open(
+				callable_mp(this, &VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected), base_types
 		);
-#endif
 
 	} else {
 		WARN_PRINT(String("Unknown ID {} picked in {}").format(varray(id, get_class())));
@@ -435,13 +426,11 @@ void VoxelGraphNodeDialog::on_function_file_dialog_file_selected(String fpath) {
 }
 
 void VoxelGraphNodeDialog::on_function_quick_open_dialog_item_selected(String fpath) {
-#ifdef ZN_GODOT
 	if (fpath.is_empty()) {
 		return;
 	}
 	emit_signal(SIGNAL_FILE_SELECTED, fpath);
 	hide();
-#endif
 }
 
 void VoxelGraphNodeDialog::on_description_label_meta_clicked(Variant meta) {
