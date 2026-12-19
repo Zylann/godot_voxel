@@ -21,10 +21,15 @@
 #include "../../util/godot/core/string.h"
 #include "../../util/godot/core/typed_array.h"
 #include "../../util/godot/editor_scale.h"
+#include "../../util/math/funcs.h"
 #include "graph_nodes_doc_data.h"
 
 #ifdef ZN_GODOT
 #include "../../util/godot/core/callable_mp.h"
+#include "../../util/godot/core/version.h"
+#if GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 8
+#include <core/string/fuzzy_search.h>
+#endif
 #endif
 
 namespace zylann::voxel {
@@ -269,12 +274,38 @@ void VoxelGraphNodeDialog::update_tree(bool autoselect) {
 
 	StdVector<unsigned int> filtered_items;
 
+#if defined(ZN_GODOT) && GODOT_VERSION_MAJOR == 4 && GODOT_VERSION_MINOR >= 8
+	if (use_filter) {
+		// Approximate matching, best matches first, so typos still find nodes and autoselection picks the best one.
+		// The same algorithm is used by the editor's Quick Open dialog.
+		PackedStringArray names;
+		names.resize(_items.size());
+		for (unsigned int i = 0; i < _items.size(); ++i) {
+			names.set(i, _items[i].name);
+		}
+		Ref<FuzzySearch> fuzzy_search;
+		fuzzy_search.instantiate();
+		fuzzy_search->set_max_results(math::max(static_cast<int>(_items.size()), 1));
+		const Vector<Ref<FuzzySearchMatch>> matches = fuzzy_search->search_all(filter, names);
+		for (const Ref<FuzzySearchMatch> &match : matches) {
+			ZN_ASSERT_CONTINUE(match.is_valid());
+			const int i = match->get_original_index();
+			ZN_ASSERT_CONTINUE(i >= 0 && i < static_cast<int>(_items.size()));
+			filtered_items.push_back(i);
+		}
+	} else {
+		for (unsigned int i = 0; i < _items.size(); ++i) {
+			filtered_items.push_back(i);
+		}
+	}
+#else
 	for (unsigned int i = 0; i < _items.size(); ++i) {
 		const Item &item = _items[i];
 		if (!use_filter || item.name.findn(filter) != -1) {
 			filtered_items.push_back(i);
 		}
 	}
+#endif
 
 	// Populate tree
 

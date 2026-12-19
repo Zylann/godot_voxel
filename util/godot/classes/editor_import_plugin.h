@@ -112,6 +112,7 @@ public:
 	) override;
 
 	bool can_import_threaded() const override;
+	int get_format_version() const override;
 
 #elif defined(ZN_GODOT_EXTENSION)
 	String _get_importer_name() const override;
@@ -136,6 +137,7 @@ public:
 	) const override;
 
 	bool _can_import_threaded() const override;
+	int32_t _get_format_version() const override;
 
 #endif
 
@@ -152,6 +154,8 @@ protected:
 	virtual float _zn_get_priority() const;
 	virtual int _zn_get_import_order() const;
 	virtual bool _zn_can_import_threaded() const;
+	// Bump when the importer's output changes, so Godot reimports existing assets (Godot 4.4+).
+	virtual int _zn_get_format_version() const;
 
 	virtual void _zn_get_import_options(
 			StdVector<ImportOptionWrapper> &p_out_options,
