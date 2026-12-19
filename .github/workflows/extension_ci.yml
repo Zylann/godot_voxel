@@ -7,12 +7,10 @@ on:
 
 jobs:
   build_binaries:
-    uses: Zylann/godot_voxel/.github/workflows/extension_builds.yml@master
+    uses: ./.github/workflows/extension_builds.yml
     with:
-      # TODO Using slightly older commit because it fails to compile cast_to<const T*>
-      # https://github.com/godotengine/godot-cpp/pull/1974#issuecomment-4434507799
-      # godot-cpp-branch: master
-      godot-cpp-branch: b4ce22a76b56bb5f734a5161d6105eb4b8d1021d
+      # Pinned to the commit syncing the 4.8-stable API.
+      godot-cpp-branch: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
 
       # float-precisions: [single, double]
       with_tests: yes
