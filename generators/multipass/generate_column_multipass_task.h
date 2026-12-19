@@ -3,6 +3,7 @@
 
 #include "../../util/tasks/threaded_task.h"
 #include "voxel_generator_multipass_cb.h"
+#include <atomic>
 
 namespace zylann::voxel {
 
@@ -65,7 +66,8 @@ private:
 	TaskPriority _priority;
 	uint8_t _block_size;
 	uint8_t _subpass_index;
-	bool _cancelled = false;
+	// Set by subtasks from other threads
+	std::atomic_bool _cancelled{ false };
 	std::shared_ptr<VoxelGeneratorMultipassCBStructs::Internal> _generator_internal;
 	Ref<VoxelGeneratorMultipassCB> _generator;
 	// Task to execute when `caller_task_dependency_counter` reaches zero.
