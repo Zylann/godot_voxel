@@ -1,5 +1,6 @@
 #include "voxel_modifier_mesh.h"
 #include "../edition/funcs.h"
+#include "../constants/voxel_constants.h"
 #include "../engine/voxel_engine.h"
 #include "../util/godot/core/packed_arrays.h"
 #include "../util/math/conv.h"
@@ -24,6 +25,9 @@ void VoxelModifierMesh::set_isolevel(float isolevel) {
 		return;
 	}
 	_isolevel = isolevel;
+#ifdef VOXEL_ENABLE_GPU
+	_shader_data_need_update = true;
+#endif
 }
 
 void VoxelModifierMesh::apply(VoxelModifierContext ctx) const {
@@ -93,11 +97,15 @@ void VoxelModifierMesh::update_aabb() {
 #ifdef VOXEL_ENABLE_GPU
 
 void VoxelModifierMesh::get_shader_data(ShaderData &out_shader_data) {
+	// Mirrors ShapeParams in shaders/dev/modifier_mesh_snippet.glsl. std430 puts each vec3 on a 16-byte boundary and
+	// packs the following float into its padding, so the block is 32 bytes.
 	struct MeshParams {
 		Vector3f model_to_buffer_translation;
+		float outside_sd;
 		Vector3f model_to_buffer_scale;
 		float isolevel;
 	};
+	static_assert(sizeof(MeshParams) == 32, "MeshParams must match the std430 layout of ShapeParams");
 
 	if (_mesh_sdf.is_null()) {
 		return;
@@ -111,11 +119,20 @@ void VoxelModifierMesh::get_shader_data(ShaderData &out_shader_data) {
 		const Vector3f min_pos = _mesh_sdf->get_aabb_min_pos();
 		const Vector3f max_pos = _mesh_sdf->get_aabb_max_pos();
 
+		// The shader multiplies get_sd() by the modifier scale, so the values it works with are divided by it here.
+		const float sd_scale = math::get_largest_coord(get_transform().get_basis().get_scale().abs());
 		MeshParams mesh_params;
-		// The shader uses a sampler3D so coordinates are normalized
+		// The shader uses a sampler3D so coordinates are normalized, and it adds the translation before scaling.
 		mesh_params.model_to_buffer_scale = Vector3f(1.f) / (max_pos - min_pos);
-		mesh_params.model_to_buffer_translation = min_pos;
-		mesh_params.isolevel = _isolevel;
+		mesh_params.model_to_buffer_translation = Vector3f() - min_pos;
+		if (sd_scale > 0.f) {
+			mesh_params.outside_sd = constants::SDF_FAR_OUTSIDE / sd_scale;
+			mesh_params.isolevel = _isolevel / sd_scale;
+		} else {
+			// Degenerate scale: the modifier has no volume, so there is nothing meaningful to scale.
+			mesh_params.outside_sd = constants::SDF_FAR_OUTSIDE;
+			mesh_params.isolevel = _isolevel;
+		}
 		PackedByteArray pba;
 		zylann::godot::copy_bytes_to(pba, mesh_params);
 
