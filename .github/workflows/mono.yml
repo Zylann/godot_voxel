@@ -11,11 +11,7 @@ concurrency:
 
 # Global Cache Settings
 env:
-  # TODO Can't use 4.8-stable because it does not (yet?) contain the fix to compile with MoltenVK
-  #      https://github.com/godotengine/godot/pull/126552
-  #      Probably will wait until 4.8-1-stable comes out?
-  # GODOT_BASE_BRANCH: "4.8-stable"
-  GODOT_BASE_BRANCH: "4.8"
+  GODOT_BASE_BRANCH: "4.8-stable"
   SCONS_CACHE_LIMIT_GB: 4
 
 jobs:
