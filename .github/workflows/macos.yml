@@ -141,8 +141,11 @@ jobs:
       
       # https://docs.godotengine.org/en/stable/engine_details/development/compiling/compiling_for_macos.html#manual-app-bundle-creation
       # Using `ditto` # macos specific archiver to workaround https://github.com/actions/upload-artifact/issues/38
+      # We also have to remove some single-platform-specific plist files from Godot's template otherwise signing fails
       - name: Create editor .app bundle
         run: | 
+          rm misc/dist/macos_tools.app/Contents/Info_arm64.plist
+          rm misc/dist/macos_tools.app/Contents/Info_x86_64.plist
           cp -r misc/dist/macos_tools.app ./macos_editor.app
           mkdir -p macos_editor.app/Contents/MacOS
           cp bin/godot.macos.editor.universal macos_editor.app/Contents/MacOS/Godot
