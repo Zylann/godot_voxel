@@ -98,6 +98,15 @@ jobs:
             warnings: extra
             werror: yes
 
+          - name: 4.7 Editor
+            precision: single
+            target: editor
+            production: yes
+            executable_name: godot.linuxbsd.editor.x86_64
+            godot_base_branch: "4.7"
+            warnings: extra
+            werror: yes
+
           - name: master Editor
             precision: single
             target: editor
@@ -109,30 +118,30 @@ jobs:
 
           # --- Builds with artifacts ---
 
-          - name: 4.7 Editor
+          - name: 4.8 Editor
             precision: single
             target: editor
             production: yes
             executable_name: godot.linuxbsd.editor.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 
-          - name: 4.7 Template
+          - name: 4.8 Template
             precision: single
             target: template_release
             production: yes
             executable_name: godot.linuxbsd.template_release.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 
-          - name: 4.7 Editor Float64
+          - name: 4.8 Editor Float64
             precision: double
             target: editor
             production: yes
             executable_name: godot.linuxbsd.editor.double.x86_64
-            godot_base_branch: "4.7.2-stable"
+            godot_base_branch: "4.8-stable"
             warnings: extra
             werror: yes
 

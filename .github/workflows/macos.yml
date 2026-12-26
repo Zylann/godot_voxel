@@ -24,15 +24,20 @@ jobs:
         arch: [x86_64, arm64]
         target: [editor, template_release]
         include:
-          - name: 4.7 Editor
+          - name: 4.8 Editor
             target: editor
             executable_name: godot.macos.editor
-            godot_base_branch: "4.7.2-stable"
+            # TODO Can't use 4.8-stable because it does not (yet?) contain the fix to compile with MoltenVK
+            #      https://github.com/godotengine/godot/pull/126552
+            #      Probably will wait until 4.8-1-stable comes out?
+            # godot_base_branch: "4.8.1-stable"
+            godot_base_branch: "4.8"
 
-          - name: 4.7 Template
+          - name: 4.8 Template
             target: template_release
             executable_name: godot.macos.template_release
-            godot_base_branch: "4.7.2-stable"
+            # godot_base_branch: "4.8.1-stable"
+            godot_base_branch: "4.8"
 
     steps:
       # Clone Godot
@@ -125,7 +130,8 @@ jobs:
         with:
           repository: godotengine/godot
           # Must be same version as what we compiled; `matrix.*` not available from here
-          ref: "4.7.2-stable"
+          # ref: "4.8.1-stable"
+          ref: "4.8"
      
       - uses: actions/download-artifact@v4
         with:
