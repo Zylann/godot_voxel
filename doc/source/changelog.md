@@ -25,6 +25,7 @@ I try to minimize breaking changes, but there are usually a few in each release 
     - `VoxelLodTerrain`: fixed crash with detail normalmaps without octahedral encoding, when using the CPU backend or when using GPU and going near edited terrain (PR #913)
     - `VoxelLodTerrain`: fixed crash `"mesh_block_it != lod.mesh_map_state.map.end()" is false` that could occur in some cases with Clipbox streaming system (#914)
     - `VoxelMeshSDF`: fixed different result between `bake` and `bake_async` when not using floodfill mode (#898)
+    - `VoxelModifierMesh`: fixed crash and incorrect behavior when using GPU generation (#921)
 
 
 1.7 - 20/08/2026 - tag `v1.7`
