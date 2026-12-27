@@ -321,7 +321,7 @@ std::shared_ptr<ComputeShaderResource> ComputeShaderResourceFactory::create_text
 	PackedByteArray pba;
 	pba.resize(sizeof(float) * Vector3iUtil::get_volume_u64(size));
 	uint8_t *pba_w = pba.ptrw();
-	zxy_grid_to_zyx(fdata_zxy, Span<float>(reinterpret_cast<float *>(pba_w), pba.size()), size);
+	zxy_grid_to_zyx(fdata_zxy, Span<float>(reinterpret_cast<float *>(pba_w), Vector3iUtil::get_volume_u64(size)), size);
 
 	std::shared_ptr<ComputeShaderResource> res = make_shared_instance<ComputeShaderResource>();
 	res->_type = ComputeShaderResourceInternal::TYPE_TEXTURE_3D;
