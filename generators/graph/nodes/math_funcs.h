@@ -525,9 +525,10 @@ void register_math_func_nodes(Span<NodeType> types) {
 					break;
 				default:
 					for (unsigned int i = 0; i < out.size; ++i) {
-						float v = x.data[i];
+						const float base = x.data[i];
+						float v = base;
 						for (unsigned int p = 1; p < power; ++p) {
-							v *= v;
+							v *= base;
 						}
 						out.data[i] = v;
 					}
