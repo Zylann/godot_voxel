@@ -2863,4 +2863,61 @@ void test_voxel_graph_xz_caching() {
 	}
 }
 
+void test_voxel_graph_powi() {
+	struct L {
+		static Ref<VoxelGeneratorGraph> create_generator(const int power, const bool use_expression) {
+			Ref<VoxelGeneratorGraph> generator;
+			generator.instantiate();
+			ZN_ASSERT(generator->get_main_function().is_valid());
+			VoxelGraphFunction &g = **generator->get_main_function();
+
+			const uint32_t in_x = g.create_node(VoxelGraphFunction::NODE_INPUT_X, Vector2());
+			const uint32_t out_sdf = g.create_node(VoxelGraphFunction::NODE_OUTPUT_SDF, Vector2());
+			uint32_t n_pow;
+			if (use_expression) {
+				// Constant integer powers are compiled into a Powi node
+				n_pow = g.create_node(VoxelGraphFunction::NODE_EXPRESSION, Vector2());
+				g.set_node_param(n_pow, 0, String("x^{0}").format(varray(power)));
+				PackedStringArray var_names;
+				var_names.push_back("x");
+				g.set_expression_node_inputs(n_pow, var_names);
+			} else {
+				n_pow = g.create_node(VoxelGraphFunction::NODE_POWI, Vector2());
+				g.set_node_param(n_pow, 0, power);
+			}
+			g.add_connection(in_x, 0, n_pow, 0);
+			g.add_connection(n_pow, 0, out_sdf, 0);
+
+			const pg::CompilationResult result = generator->compile(false);
+			ZN_TEST_ASSERT_MSG(
+					result.success,
+					String("Failed to compile graph: {0}: {1}").format(varray(result.node_id, result.message))
+			);
+			return generator;
+		}
+	};
+
+	const int max_x = 4;
+
+	for (const bool use_expression : { false, true }) {
+		for (int power = 0; power <= 5; ++power) {
+			Ref<VoxelGeneratorGraph> generator = L::create_generator(power, use_expression);
+
+			const math::Interval range =
+					generator->debug_analyze_range(Vector3i(-max_x, 0, 0), Vector3i(max_x, 0, 0), false);
+
+			for (int x = -max_x; x <= max_x; ++x) {
+				float expected = 1.f;
+				for (int i = 0; i < power; ++i) {
+					expected *= x;
+				}
+				const float result = generator->generate_single(Vector3i(x, 0, 0), VoxelBuffer::CHANNEL_SDF).f;
+				ZN_TEST_ASSERT(Math::is_equal_approx(result, expected));
+				// Blocks can be skipped based on the range, so it must include every result
+				ZN_TEST_ASSERT(range.contains(result));
+			}
+		}
+	}
+}
+
 } // namespace zylann::voxel::tests
