@@ -13,6 +13,7 @@ I try to minimize breaking changes, but there are usually a few in each release 
 - Improvements
     - `VoxelGeneratorGraph`: Editor: added `Select` menu listing all named nodes
     - `VoxelNode`: exposed `save_modified_blocks` rather than having them exclusively on its child classes (PR #909)
+    - `VoxelTool`: improved determinism of some operations with `strength=1`, which would previously not always lead to the exact same result depending on previous values, due to floating point errors and internal voxel quantization (#916)
 
 - Fixes
     - Fixed some cases of very long shutdowns due to generation or meshing tasks not getting cancelled

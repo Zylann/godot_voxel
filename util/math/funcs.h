@@ -134,6 +134,19 @@ inline double lerp(double a, double b, double t) {
 	return Math::lerp(a, b, t);
 }
 
+// If it matters that `a==1` returns `v2` __exactly__, use this version instead of regular lerp.
+// Due to floating point errors, other versions don't always return exactly the end point.
+// References:
+// - https://github.com/dotnet/runtime/issues/35529
+// - https://github.com/Zylann/godot_voxel/pull/916
+inline float precise_lerp(const float v1, const float v2, const float a) {
+	return v1 * (1.0f - a) + v2 * a;
+}
+
+inline double precise_lerp(const double v1, const double v2, const double a) {
+	return v1 * (1.0 - a) + v2 * a;
+}
+
 // Performs euclidean division, aka floored division.
 // This implementation expects a strictly positive divisor.
 //

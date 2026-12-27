@@ -274,21 +274,21 @@ struct SdfOperation16bit {
 struct SdfUnion {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, math::sdf_union(a, b), strength);
+		return math::precise_lerp(a, math::sdf_union(a, b), strength);
 	}
 };
 
 struct SdfSubtract {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, math::sdf_subtract(a, b), strength);
+		return math::precise_lerp(a, math::sdf_subtract(a, b), strength);
 	}
 };
 
 struct SdfSet {
 	float strength;
 	inline float operator()(float a, float b) const {
-		return math::lerp(a, b, strength);
+		return math::precise_lerp(a, b, strength);
 	}
 };
 
