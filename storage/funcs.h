@@ -147,8 +147,14 @@ inline constexpr float s16_to_snorm_noclamp(int16_t v) {
 
 // Converts a float value in the range [-1..1] to an int16.
 // The float will be clamped if it lies outside of the expected range.
+// Rounds to the nearest integer (halfway cases away from zero) instead of truncating toward zero, so that
+// `snorm_to_s16(s16_to_snorm(x)) == x` for every x in [-32767..32767]: decoding and re-encoding a stored value
+// no longer changes it.
 inline constexpr int16_t snorm_to_s16(float v) {
-	return math::clamp(v, -1.f, 1.f) * 32767;
+	const float s = math::clamp(v, -1.f, 1.f) * 32767.f;
+	const int t = static_cast<int>(s); // Toward zero
+	const float frac = s - static_cast<float>(t); // Exact for |s| <= 32767
+	return static_cast<int16_t>(frac >= 0.5f ? t + 1 : (frac <= -0.5f ? t - 1 : t));
 }
 
 namespace legacy {

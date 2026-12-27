@@ -12,6 +12,69 @@
 
 namespace zylann::voxel::tests {
 
+void test_sdf_subtract_16bit_order_independent() {
+	// Removing a shape at full strength from 16-bit SDF data must be idempotent (twice == once) and commutative
+	// (A then B == B then A), so that repeated or reordered edits give the same stored values.
+	using namespace ops;
+	SdfOperation16bit<SdfSubtract, SdfSphere> a;
+	a.op.strength = 1.f;
+	a.shape.center = Vector3f(10.3f, 11.7f, 9.1f);
+	a.shape.radius = 5.37f;
+	a.shape.sdf_scale = 1.f;
+	SdfOperation16bit<SdfSubtract, SdfSphere> b = a;
+	b.shape.center = Vector3f(13.9f, 9.2f, 12.4f);
+	b.shape.radius = 4.11f;
+	int checked = 0;
+	for (int z = 0; z < 24; ++z) {
+		for (int x = 0; x < 24; ++x) {
+			for (int y = 0; y < 24; ++y) {
+				const Vector3i pos(x, y, z);
+				// Initial terrain: a tilted plane, encoded like stored data.
+				const float initial_sdf =
+						(static_cast<float>(y) - 12.3f) + 0.37f * static_cast<float>(x) - 0.21f * static_cast<float>(z);
+				const int16_t v = snorm_to_s16(initial_sdf * constants::QUANTIZED_SDF_16_BITS_SCALE);
+				const int16_t once = a(pos, v);
+				ZN_TEST_ASSERT(a(pos, once) == once);
+				ZN_TEST_ASSERT(b(pos, a(pos, v)) == a(pos, b(pos, v)));
+				++checked;
+			}
+		}
+	}
+	ZN_TEST_ASSERT(checked == 24 * 24 * 24);
+}
+
+void test_sdf_ops_16bit_exact_at_full_strength() {
+	// At full strength, union, subtract and set must return exactly the combined value, not `lerp(a, x, 1)`, which in
+	// floating point can differ from `x` by an ULP depending on the previous value `a`. Otherwise the stored result of
+	// an edit can depend on what was there before by one quantization step, and reordered edits differ.
+	using namespace ops;
+	const SdfUnion op_union{ 1.f };
+	const SdfSubtract op_subtract{ 1.f };
+	const SdfSet op_set{ 1.f };
+	int float_mismatches = 0;
+	int quantized_mismatches = 0;
+	for (int raw = -32767; raw <= 32767; raw += 7) {
+		// A stored value, decoded the way SdfOperation16bit decodes it.
+		const float a = s16_to_snorm(static_cast<int16_t>(raw)) * constants::QUANTIZED_SDF_16_BITS_SCALE_INV;
+		for (int i = 0; i <= 40; ++i) {
+			const float b = -30.f + 1.4637f * static_cast<float>(i); // shape values, not on the 16-bit grid
+			const float expected[3] = { math::sdf_union(a, b), math::sdf_subtract(a, b), b };
+			const float got[3] = { op_union(a, b), op_subtract(a, b), op_set(a, b) };
+			for (int k = 0; k < 3; ++k) {
+				if (got[k] != expected[k]) {
+					++float_mismatches;
+				}
+				if (snorm_to_s16(got[k] * constants::QUANTIZED_SDF_16_BITS_SCALE) !=
+					snorm_to_s16(expected[k] * constants::QUANTIZED_SDF_16_BITS_SCALE)) {
+					++quantized_mismatches;
+				}
+			}
+		}
+	}
+	ZN_TEST_ASSERT(float_mismatches == 0);
+	ZN_TEST_ASSERT(quantized_mismatches == 0);
+}
+
 void test_run_blocky_random_tick_with_params(const Box3i voxel_box, const int voxel_count, const int batch_count) {
 	// Create library with tickable voxels
 	Ref<VoxelBlockyLibrary> library;
