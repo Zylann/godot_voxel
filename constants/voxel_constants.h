@@ -24,22 +24,22 @@ static const unsigned int MAX_LOD = 24;
 static const int MAX_VOLUME_EXTENT = 0x1fffffff;
 static const int MAX_VOLUME_SIZE = 2 * MAX_VOLUME_EXTENT; // 1,073,741,822 voxels
 
-static const float INV_0x7f = 1.f / 0x7f;
-static const float INV_0x7fff = 1.f / 0x7fff;
+static const float INV_0x7f = 0.0078740157480315; // 1.f / 0x7f;
+static const float INV_0x7fff = 3.051850947599719e-5; // 1.f / 0x7fff;
 
 // Below 32 bits, channels are normalized in -1..1, and can represent a limited number of values.
 // For storing SDF, we need a range of values that extends beyond that, in particular for better LOD.
 // So we can scale it to better fit the resolution. These scales were chosen arbitrarily, but they should work well for
 // the corresponding precisions.
 static const float QUANTIZED_SDF_8_BITS_SCALE = 0.1f;
-static const float QUANTIZED_SDF_8_BITS_SCALE_INV = 1.f / 0.1f;
+static const float QUANTIZED_SDF_8_BITS_SCALE_INV = 10.f; // 1.f / 0.1f;
 // static const float QUANTIZED_SDF_8_BITS_MIN = -10.f;
 // static const float QUANTIZED_SDF_8_BITS_MAX = 10.f;
 // static const float QUANTIZED_SDF_8_BITS_DECODE_SCALE = QUANTIZED_SDF_8_BITS_SCALE / 127.f;
 // static const float QUANTIZED_SDF_8_BITS_ENCODE_SCALE = 127.f / QUANTIZED_SDF_8_BITS_SCALE;
 
 static const float QUANTIZED_SDF_16_BITS_SCALE = 0.002f;
-static const float QUANTIZED_SDF_16_BITS_SCALE_INV = 1.f / 0.002f;
+static const float QUANTIZED_SDF_16_BITS_SCALE_INV = 500.f; // 1.f / 0.002f;
 // static const float QUANTIZED_SDF_16_BITS_MIN = -500.f;
 // static const float QUANTIZED_SDF_16_BITS_MAX = 500.f;
 // static const float QUANTIZED_SDF_16_BITS_DECODE_SCALE = QUANTIZED_SDF_16_BITS_SCALE / 32767.f;
