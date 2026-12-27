@@ -2877,7 +2877,7 @@ void test_voxel_graph_powi() {
 			if (use_expression) {
 				// Constant integer powers are compiled into a Powi node
 				n_pow = g.create_node(VoxelGraphFunction::NODE_EXPRESSION, Vector2());
-				g.set_node_param(n_pow, 0, String("x^{0}").format(varray(power)));
+				g.set_node_param(n_pow, 0, String("x^") + String::num_int64(power));
 				PackedStringArray var_names;
 				var_names.push_back("x");
 				g.set_expression_node_inputs(n_pow, var_names);
