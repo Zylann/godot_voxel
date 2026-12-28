@@ -47,9 +47,11 @@ size_t encode_variant(const Variant &src, Span<uint8_t> dst) {
 }
 
 bool decode_variant(Span<const uint8_t> src, Variant &dst, size_t &out_read_size) {
+	const bool objects_allowed = false;
+
 #if defined(ZN_GODOT)
 	int read_length;
-	const Error err = decode_variant(dst, src.data(), src.size(), &read_length, false);
+	const Error err = decode_variant(dst, src.data(), src.size(), &read_length, objects_allowed);
 	ZN_ASSERT_RETURN_V_MSG(err == OK, false, "Failed to deserialize Variant");
 	out_read_size = read_length;
 	return true;
@@ -62,9 +64,18 @@ bool decode_variant(Span<const uint8_t> src, Variant &dst, size_t &out_read_size
 	uint8_t *pba_data = pba.ptrw();
 	ZN_ASSERT_RETURN_V(pba_data != nullptr, false);
 	memcpy(pba_data, src.data(), src.size());
+
+	// TODO Optimization: getting size first and then reading the variant is actually twice as slow as it could be.
+	// Internally, Godot deserializes the entire Variant, **throws it away**, then return the size.
+	// Then we deserialize the Variant, which Godot returns us, without the size it actually computes again.
+	// https://github.com/godotengine/godot/blob/b729a56c899680fdc5093270d727c5c8f31479a9/core/variant/variant_call.cpp#L945
+	// This waste could be avoided if Godot could simply return both, but since this API has to conform with
+	// data types compatibles with scripts, it sounds hard to avoid wasted cycles here...
+	const size_t size_read = pba.decode_var_size(0, objects_allowed);
+	dst = pba.decode_var(0, objects_allowed);
 	dst = ::godot::UtilityFunctions::bytes_to_var(pba);
-	// TODO Can't tell how many bytes were actually read!
-	out_read_size = src.size();
+
+	out_read_size = size_read;
 	return true;
 #endif
 }
