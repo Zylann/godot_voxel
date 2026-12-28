@@ -87,7 +87,7 @@ Ref<Mesh> VoxelMesher::build_mesh(
 			material = get_material_by_index(surface.material_index);
 		}
 
-		mesh->add_surface_from_arrays(output.primitive_type, arrays, Array(), Dictionary(), output.mesh_flags);
+		mesh->add_surface_from_arrays(output.primitive_type, arrays, Array(), surface.lods, output.mesh_flags);
 		mesh->surface_set_material(gd_surface_index, material);
 		++gd_surface_index;
 	}
