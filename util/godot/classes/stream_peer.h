@@ -28,7 +28,7 @@ inline Error stream_peer_get_data(StreamPeer &peer, Span<uint8_t> dst) {
 	return peer.get_data(dst.data(), dst.size());
 #elif defined(ZN_GODOT_EXTENSION)
 	const Array ret = peer.get_data(dst.size());
-	ZN_ASSERT_RETURN(ret.size() == 2, ERR_BUG);
+	ZN_ASSERT_RETURN_V(ret.size() == 2, ERR_BUG);
 	const Error error_code = static_cast<Error>(static_cast<int64_t>(ret[0]));
 	if (error_code != OK) {
 		return error_code;
