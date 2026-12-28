@@ -62,9 +62,11 @@ bool decode_variant(Span<const uint8_t> src, Variant &dst, size_t &out_read_size
 	uint8_t *pba_data = pba.ptrw();
 	ZN_ASSERT_RETURN_V(pba_data != nullptr, false);
 	memcpy(pba_data, src.data(), src.size());
+	// `src` can contain more data after the encoded Variant, so we have to get how much is actually read
+	const int64_t read_size = pba.decode_var_size(0);
+	ZN_ASSERT_RETURN_V_MSG(read_size > 0, false, "Failed to deserialize Variant");
 	dst = ::godot::UtilityFunctions::bytes_to_var(pba);
-	// TODO Can't tell how many bytes were actually read!
-	out_read_size = src.size();
+	out_read_size = read_size;
 	return true;
 #endif
 }
