@@ -22,6 +22,7 @@ I try to minimize breaking changes, but there are usually a few in each release 
     - `VoxelBlockSerializer`: fixed crash when using `deserialize_from_stream_peer` when using the GDExtension build.
     - `VoxelBlockyTypeLibrary`: fixed new types sometimes not getting registered in the ID list, if vacant entries already existed (#891)
     - `VoxelGeneratorGraph`: fixed `use_xz_caching` never skipping any operation (inputs other than X and Z dragged the whole graph into the outer group), and constant fills of skipped operations being applied to the wrong ones once it does
+    - `VoxelGeneratorGraph`: fixed `Powi` node, and `^` in `Expression` nodes, returning wrong results with constant powers above 2 (`x^3` was calculating `x^4`)
     - `VoxelGeneratorImage`: removed error spam when assigning a new instance to a terrain in the editor before an image was set
     - `VoxelGeneratorImage`: fixed crash after assigning an image of size (0,0)
     - `VoxelLodTerrain`: fixed crash with detail normalmaps without octahedral encoding, when using the CPU backend or when using GPU and going near edited terrain (PR #913)
